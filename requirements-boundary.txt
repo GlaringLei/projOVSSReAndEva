@@ -1,0 +1,5 @@
+# Boundary IoU V2 used by eval.py --metrics all (including region legacy mode).
+# Also requires the existing local third_party/boundary-iou-api source tree.
+-r requirements.txt
+opencv-python>=4.5
+pycocotools>=2.0

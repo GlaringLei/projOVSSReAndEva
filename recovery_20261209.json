@@ -1,0 +1,205 @@
+{
+  "date": "2026-12-09",
+  "status": "source_and_working_evaluation_recovered; historical_runs_incomplete",
+  "method": "VS Code local history snapshots plus chronological replay of recorded file patches and selected text transformations in staging; no filesystem undelete",
+  "restored_source_config_document_files": [
+    {
+      "path": "calculate/README.md",
+      "sha256": "4bbf6b5bb19a1de15f2914587b14ed806e33be6d5cc33e80701893fef5e0f3e3"
+    },
+    {
+      "path": "calculate/requirements-iou.txt",
+      "sha256": "80e623eb175c8daa867192a8aee31c9adc9c6dd4c5a394f9be776fba8448b41a"
+    },
+    {
+      "path": "calculate/evaluation_run.py",
+      "sha256": "76f29259de175063087d236510aca77e5e841a08031f8b96494350ec81b25b2c"
+    },
+    {
+      "path": "calculate/metrics.py",
+      "sha256": "01251f9d7ab2ba88816de8e13855f291f226068277127919bd40bf8f94fab60a"
+    },
+    {
+      "path": "calculate/requirements.txt",
+      "sha256": "fd235b46cea0e2142f8c57c2075dcc7c5c2600b039c2fda76d86ed79328e2077"
+    },
+    {
+      "path": "calculate/.gitignore",
+      "sha256": "e1f093d629b964f87eac45ac4cba70b495fbca0a9b210eaa606bd9bfd3332439"
+    },
+    {
+      "path": "calculate/data.py",
+      "sha256": "e31ab3a322daf99a586939b32d3d70f531d90419036c38fad256ccb970416c45"
+    },
+    {
+      "path": "calculate/eval.py",
+      "sha256": "325e671cc58d6491d4ddcd3af314c700d7b9995e837c6bce719032a93f13062c"
+    },
+    {
+      "path": "calculate/requirements-boundary.txt",
+      "sha256": "1204153a32699ea690fefa3206901041358799b6147375f8e2057dcbf32daaed"
+    },
+    {
+      "path": "calculate/third_party_process/第三方算法迁移方案.md",
+      "sha256": "6813f7cf708d969b121709a2b261380bd3c5c61bddc003b035c4d3bf7f823af0"
+    },
+    {
+      "path": "calculate/third_party_process/第三方算法迁移方案_v2.md",
+      "sha256": "c8528078fc9d61ad37aef3ac70873d03fcd9341e27321b2aa8716546ccf83a45"
+    },
+    {
+      "path": "calculate/configs/scannet25k.json",
+      "sha256": "25e9aef470e0fc2a0c452fb7981591419471f9a6f28a4b014a464bbdf0ecfcfe"
+    },
+    {
+      "path": "calculate/configs/voc2012.json",
+      "sha256": "6aca3adfcad392e6e552782fc27c1df0cda098b517c72bbe66508f4a21ea7892"
+    },
+    {
+      "path": "calculate/tests/test_boundary_integration.py",
+      "sha256": "8b08c4873670e38e8cc905ba9373c739ba47b91c6f1d5f6355cb03a56b101d3e"
+    },
+    {
+      "path": "calculate/third_party_process/scripts/eval_boundary.py",
+      "sha256": "bb2d32900dff203aaa09e981dd68361b1e73ffb0a1527c0ab0800c404b0cb503"
+    },
+    {
+      "path": "calculate/third_party_process/scripts/__init__.py",
+      "sha256": "315dcdf29d19f34044b95c4970002c79bc3a276b480236b2433b03c8c06750b4"
+    },
+    {
+      "path": "calculate/third_party_process/scripts/README.md",
+      "sha256": "c5f89ac27bdb7e8be4fc0d3ff321331c1dba3af4499bdb7827841c8cf5e2b88c"
+    },
+    {
+      "path": "calculate/third_party_process/scripts/boundary_iou.py",
+      "sha256": "6a3950f4d7444ee924aab6bb4d96e8becbaf83f17feb64bb1cd2dc86c86870d1"
+    },
+    {
+      "path": "calculate/third_party_process/scripts/official_boundary_iou.py",
+      "sha256": "187ca156feaf076d494fcd0db29bd2239b2a255b4bc979492a2b657236296564"
+    },
+    {
+      "path": "calculate/third_party_process/scripts/boundary_iou_bak.py",
+      "sha256": "c37cb3a34bd43398a8fa7bbe6dcabf224e989e4cbefee9f8e33be240f2cd2b05"
+    },
+    {
+      "path": "calculate/third_party_process/scripts/IoU_eval.py",
+      "sha256": "14bda60a9932cfcbe0d6a466f96dd13ababf42cc1494a8ea6531ff846ae2bac8"
+    },
+    {
+      "path": "calculate/third_party_process/scripts/label_boundary.py",
+      "sha256": "bae7f2fdbda3883a5c6ec01801d8522b01a66c79cb69b3271dfb54ac7e3fab08"
+    },
+    {
+      "path": "calculate/third_party_process/scripts/IoU_statistics.py",
+      "sha256": "23cd4f8d2b3ce2209adeaae5abbefc62e59dbb57bc3c2f65039821ce1739094b"
+    },
+    {
+      "path": "calculate/third_party_process/tests/IoU_test.py",
+      "sha256": "ce927fa29169cd28bd03141dd980e235b86c6cec32514b53a059781d52f8169d"
+    },
+    {
+      "path": "calculate/third_party_process/tests/README.md",
+      "sha256": "ec2a0bac500a6bfcce272075f40867030df7f7f1da7c2303834262077052b1f1"
+    },
+    {
+      "path": "calculate/third_party_process/tests/test_boundary_v2.py",
+      "sha256": "6513aaba747a864c34bd81b6bdd32aeb3a078e25410152b01a987ed9ee3277bc"
+    },
+    {
+      "path": "calculate/third_party_process/tests/try_boundary_iou.py",
+      "sha256": "03a4ee506ab04a3206c15ebe91bb4cfeaec84ebc36a0364ac1a2eefdd6941d17"
+    },
+    {
+      "path": "calculate/third_party_process/tests/simulate_boundary_predictions.py",
+      "sha256": "0e78842f88958ceb6863d1af90f65fa6e0e861cacebf52705f6e9ff167c586ec"
+    },
+    {
+      "path": "calculate/third_party_process/tests/test_simulation_export.py",
+      "sha256": "fbdd021630be016ac29d427ff35a7c064cdc3736bb885ab4d9f9ca70302f4b14"
+    },
+    {
+      "path": "calculate/third_party_process/tests/test_official_boundary_iou.py",
+      "sha256": "8afe20563f8748b3d26b4915ef7060b92a821170a715b42e20f2c707e3de87bf"
+    },
+    {
+      "path": "calculate/third_party_process/tests/debug_voc_boundary_masks.py",
+      "sha256": "25c4b7991c7aca4f4c93005fa5cf27e053ce6dfdc91aef23c853b59699e7fc82"
+    },
+    {
+      "path": "calculate/third_party_process/tests/debug_voc_boundary_iou.py",
+      "sha256": "08884dcb60b4c8c7e9be0a1be192c235f0ad42d9093ff51f710c73863fe5dd69"
+    }
+  ],
+  "source_provenance": {
+    "calculate/data.py": "2026-12-03T07:22:05.233000Z VS Code",
+    "calculate/configs/voc2012.json": 24,
+    "calculate/configs/scannet25k.json": "2026-12-09T10:13:47.655000Z VS Code",
+    "calculate/requirements.txt": 24,
+    "calculate/metrics.py": 276,
+    "calculate/eval.py": 289,
+    "calculate/README.md": "2026-12-09T13:07:51.667000Z VS Code",
+    "calculate/third_party_process/第三方算法迁移方案.md": 119,
+    "calculate/third_party_process/第三方算法迁移方案_v2.md": 135,
+    "calculate/third_party_process/scripts/__init__.py": 204,
+    "calculate/third_party_process/scripts/label_boundary.py": "2026-12-05T14:03:41.222000Z VS Code",
+    "calculate/third_party_process/scripts/boundary_iou.py": 203,
+    "calculate/third_party_process/scripts/eval_boundary.py": 204,
+    "calculate/third_party_process/tests/test_boundary_v2.py": 169,
+    "calculate/third_party_process/scripts/README.md": 224,
+    "calculate/third_party_process/tests/debug_voc_boundary_masks.py": "2026-12-05T12:15:49.216000Z VS Code",
+    "calculate/third_party_process/tests/README.md": 221,
+    "calculate/third_party_process/tests/simulate_boundary_predictions.py": "2026-12-07T12:46:39.353000Z VS Code",
+    "calculate/third_party_process/tests/debug_voc_boundary_iou.py": "2026-12-07T11:41:25.367000Z VS Code",
+    "calculate/third_party_process/scripts/official_boundary_iou.py": 203,
+    "calculate/third_party_process/tests/test_official_boundary_iou.py": 204,
+    "calculate/third_party_process/scripts/boundary_iou_bak.py": 202,
+    "calculate/third_party_process/tests/try_boundary_iou.py": "2026-12-07T11:21:37.102000Z VS Code",
+    "calculate/third_party_process/tests/test_simulation_export.py": 220,
+    "calculate/.gitignore": "2026-12-07T13:08:19.821000Z VS Code",
+    "calculate/third_party_process/scripts/IoU_statistics.py": "2026-12-09T08:28:50.995000Z VS Code",
+    "calculate/third_party_process/scripts/IoU_eval.py": "2026-12-09T06:02:22.849000Z VS Code",
+    "calculate/third_party_process/tests/IoU_test.py": 235,
+    "calculate/requirements-iou.txt": 238,
+    "calculate/evaluation_run.py": "2026-12-09T05:11:22.063000Z VS Code",
+    "calculate/tests/test_boundary_integration.py": 277,
+    "calculate/requirements-boundary.txt": 270
+  },
+  "replay_context_failures": [],
+  "regenerated_predictions": {
+    "directory": "calculate/runs/sim_voc_case7_perturbation50",
+    "count": 5,
+    "perturbation_factor": 30.0,
+    "random_seed": 42,
+    "script_sha256_matches_historical_metadata": true,
+    "simulation_metadata_matches_historical_record": true,
+    "note": "PNG regenerated deterministically; original PNG byte hashes were unavailable, but per-class historical boundary counts and scores match exactly"
+  },
+  "historical_json_recovered": [
+    "calculate/runs/boundary_v2_prediction-evaluation_20261207T124900_475576Z/config.json",
+    "calculate/runs/boundary_v2_prediction-evaluation_20261207T124900_475576Z/metrics.json"
+  ],
+  "new_evaluation_directory": "calculate/runs/eval_recovery_20261209",
+  "tests": {
+    "boundary_and_simulation": 27,
+    "metric_self_check": 6,
+    "integration": 6,
+    "iou": 8,
+    "total_passed": 47
+  },
+  "summary": {
+    "aAcc": 0.9583632882375865,
+    "mIoU": 0.8436287828206175,
+    "mAcc": 0.8772408653239023,
+    "mBF@2px": 0.30997006621946693,
+    "mBF@5px": 0.3841435751743429,
+    "mBoundaryIoU": 0.5431130460393004
+  },
+  "limitations": [
+    "Other historical runs, images, CSV files and logs were not recovered.",
+    "Files or edits absent from both local history and recorded sessions may remain missing.",
+    "Historical JSON recovered from printed content; formatting may differ from original bytes."
+  ],
+  "recovery_work_directory": "/tmp/ovss-recovery"
+}

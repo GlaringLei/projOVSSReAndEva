@@ -1,0 +1,9 @@
+# Optional official region-metric dependencies, in addition to requirements.txt.
+# Validated in datasetProcess with torch 2.7.1+cu128, mmcv 2.1.0.
+# Install a platform-compatible torch/MMCV pair; existing mmcv also satisfies
+# the runtime requirements (do not install mmcv and mmcv-lite together).
+-r requirements.txt
+mmsegmentation==1.2.2
+mmengine>=0.5.0,<1.0.0
+mmcv-lite>=2.0.0rc4,<2.2.0
+torch>=1.13
