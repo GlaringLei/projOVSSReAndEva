@@ -32,10 +32,25 @@ def load_config(path):
     # source_label_ids[i] 是原始标签编号；classes[i] 是内部类别 i 的名称。
     config = json.loads(Path(path).read_text(encoding="utf-8"))
     ids = config["source_label_ids"]
-    if len(ids) != len(config["classes"]) or len(set(ids)) != len(ids):
+    if not ids or len(ids) != len(config["classes"]) or len(set(ids)) != len(ids):
         raise ValueError("classes and source_label_ids must be aligned and unique")
+    if len(ids) > np.iinfo(np.int32).max:
+        raise ValueError("evaluation IDs must fit int32")
+    ignore = config["ignore_index"]
+    if type(ignore) is not int or not np.iinfo(np.int32).min <= ignore <= np.iinfo(np.int32).max:
+        raise ValueError("ignore_index must be an int32 integer")
     if config["ignore_index"] in range(len(ids)):
         raise ValueError("ignore_index overlaps evaluation classes")
+    # 新配置显式区分磁盘 ignore 与内部 ignore；兼容旧配置未声明此字段的情况。
+    if "source_ignore_ids" in config:
+        source_ignore = config["source_ignore_ids"]
+        allowed = config["allowed_source_ids"]
+        if (any(type(value) is not int for value in [*ids, *source_ignore, *allowed])
+                or len(set(source_ignore)) != len(source_ignore)
+                or len(set(allowed)) != len(allowed)
+                or set(ids) & set(source_ignore)
+                or set(ids) | set(source_ignore) != set(allowed)):
+            raise ValueError("source_label_ids and source_ignore_ids must partition allowed_source_ids")
     # 文本类别是后续模型推理使用的词汇，一类对应一个短语。
     # 这里仅检查数量和非空；不生成文本特征，也不判断短语的语义是否合适。
     if "text_classes" in config:
@@ -133,9 +148,9 @@ def map_gt_labels(config, raw):
     if unknown.size:
         raise ValueError(f"unexpected source labels {unknown.tolist()}")
     # 默认先设成忽略，再将参与评价的原始类别逐个映射到 0..C-1。
-    # VOC：原始 0..20 保持为 0..20，255 仍忽略。
-    # ScanNet：原始 1..40 映射为 0..39，未标注 0 变成 255；内部 0 表示 wall。
-    mapped = np.full(raw.shape, config["ignore_index"], dtype=np.uint8)
+    # 当前配置统一 ignore=-1：VOC 原始255、ScanNet/PC59原始0均在此转换。
+    # 有符号 int32 保留 -1 和 >=255 的有效类别；磁盘原始编码无需修改。
+    mapped = np.full(raw.shape, config["ignore_index"], dtype=np.int32)
     for target, source in enumerate(config["source_label_ids"]):
         mapped[raw == source] = target
     return mapped

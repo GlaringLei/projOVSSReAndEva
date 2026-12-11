@@ -129,7 +129,8 @@
     39,
     40
   ],
-  "ignore_index": 255,
+  "source_ignore_ids": [0],
+  "ignore_index": -1,
   "protocol": {
     "version": "ovss-semantic-v1",
     "boundary_ratio": 0.02,

@@ -8,7 +8,29 @@
 
 区域 IoU/mIoU 现默认调用 MMSegmentation 官方接口，新增 `IoU_eval.py` 及官方/历史对照模式，详见 [区域指标实现和测试](third_party_process/scripts/README.md#区域-iou--mioummsegmentation)。核心调用链为 `eval.py → scripts/IoU_eval.py → scripts/IoU_statistics.py`（多指标模式通过 `metrics.MetricEvaluator` 组合；共享 `evaluation_run.py` 调用 `data.py` 并保存结果）。原 `metrics.Evaluator` 保留用于历史结果对照。
 
-当前使用 **VOC2012 Segmentation val（21 类）** 和 **ScanNet-25k 中属于 v2 val 场景的帧（完整 NYU40，40 类）**。只评价 2D 语义标签，不读取实例标签、深度或训练集。
+当前支持 **VOC2012 Segmentation val（21 类）**、**ScanNet-25k v2 val 场景帧（NYU40，40 类）** 和 **Pascal Context val（PC-59，5,105 张）**。只评价 2D 语义标签，不读取实例标签、深度或训练集。
+
+
+## 统一标签接口（2026-12-11）
+
+**JSON 定义词表/映射，data.py 统一 GT，模型适配端对齐预测，指标模块只计算。**
+
+- `classes[i]` 是评价 ID/模型通道 i 的类别名称，也是模型 OV 词表来源；如配置有 `text_classes`，它是同序的文本别名，不改变 ID。
+- `source_label_ids[i]` 是本配置读取的磁盘 GT 编号，不是预测编号。PC-59 配置读取 Labels_59 PNG，故使用 1..59；原始 MAT ID 仅记录在 label_vocabulary 中。
+- `source_ignore_ids` 明确磁盘忽略值：VOC 为 [255]，ScanNet/PC59 为 [0]；与评价类别来源不重叠。声明此字段时，加载器检查二者恰好覆盖 allowed_source_ids，防止静默遗漏类别。
+- 三份配置均使用 `ignore_index=-1`，`data.py` 输出有符号 `int32`；磁盘 GT、原有 VOC/ScanNet 固定索引和指标公式不变。255 没有全局特殊含义。
+- 预测仍为同序的 0..C-1；模型适配端负责类别顺序、尺寸和位置。真实预测不输出 ignore，GT 自评使用独立开关。
+- PC-59 配置位于 `configs/pcontext59.json`；通过 `python "1 preprocess/pcontext59/prepare.py"` 建立固定索引。模型预测为 `<id>.png`，按 val_index.json 逐项对应。
+
+回归结果：[ignore_minus1_regression_20261211/regression_report.json](runs/ignore_minus1_regression_20261211/regression_report.json)。两组历史 VOC 扰动实验（各 5 张）的输入 SHA-256 与历史记录一致，所有逐类计数、分数和汇总完全一致；仅计时和 ignore 表达不参与比较。miou/boundary/bf 单项与 all 一致；三个数据集各 3 张 GT 自评通过，区域指标同时检查官方/历史后端一致性。自评不代表模型成绩，PC-59 未进行全量模型评价。
+
+在 datasetProcess 环境下，从项目根目录复现（输出目录必须不存在）：
+
+```bash
+python -B -m unittest discover -s calculate/tests -p 'test_*.py' -v
+python -B calculate/metrics.py --self-check
+python calculate/tests/regression_ignore.py --output calculate/runs/ignore_minus1_regression_new
+```
 
 ## eval.py 做了什么
 
@@ -37,7 +59,7 @@
     prepare.py                    按官方验证场景顺序、帧文件名顺序建立索引
     val_index.json
 calculate/
-  configs/                        两个数据集的路径、类别映射、评价参数
+  configs/                        各数据集的路径、类别映射、评价参数
   data.py                         读取索引、GT 与预测，统一标签 ID
   metrics.py                      指标累计及人工案例自检
   eval.py                         单张、小批量、全量评估入口
@@ -54,12 +76,13 @@ calculate/
 
 | 数据集 | 使用的划分与语义 GT | 评价 ID |
 | --- | --- | --- |
-| VOC2012 | `ImageSets/Segmentation/val.txt`；`SegmentationClass/<id>.png` | 0 为背景，1–20 为前景，255 忽略；主指标含背景 |
-| ScanNet-25k | `metadata/official/scannetv2_val.txt` 中所有场景的 25k 帧；`scene/label/<frame>.png` | 完整原始 NYU40 ID 1–40 对应评价 ID 0–39（减 1）；原始 0 忽略为 255；没有额外背景类 |
+| VOC2012 | `ImageSets/Segmentation/val.txt`；`SegmentationClass/<id>.png` | 0 为背景，1–20 为前景；磁盘 255 → 内部 -1；主指标含背景 |
+| ScanNet-25k | `metadata/official/scannetv2_val.txt` 中所有场景的 25k 帧；`scene/label/<frame>.png` | 完整原始 NYU40 ID 1–40 对应评价 ID 0–39（减 1）；原始 0 忽略为 -1；没有额外背景类 |
+| Pascal Context PC-59 | 数据集根目录 val.txt；Labels_59/<id>.png | PNG 1..59 → 评价 0..58，PNG 0 → -1；不评价背景 |
 
 ScanNet 25k 的 `label` 已是 NYU40 编码，**不再用 TSV 做 raw-ID → NYU40 转换**。当前恢复为本项目 **val40** 协议，所有 40 个语义类别均保留。此前 val20 是 ScanNet 官方 benchmark 的 20 类筛选，与 VOC 类别无关；旧 val20 结果单独保留，不能与 val40 或官方 test 成绩混用。依据：[ScanNet 数据及类别说明](https://kaldir.vc.in.tum.de/scannet_benchmark/documentation)、[官方评估类别 ID](https://github.com/ScanNet/ScanNet/blob/master/BenchmarkScripts/3d_evaluation/evaluate_semantic_label.py)。
 
-预测必须是单通道/调色板整数 PNG，像素是连续的**评价 ID**，不是彩色可视化或 logits。VOC 命名为 `<id>.png`；ScanNet 为 `<scene>/<frame>.png`。ScanNet 模型若输出原始 NYU40 ID，必须在模型适配端先转换：1–40 减 1；原始 0 不属于预测候选类别。评价 ID 0 在 ScanNet 表示 wall，在 VOC 才表示背景。区域指标在有效 GT 像素上拒绝越界预测（包括 255）；`--metrics all` 的 V2 边界适配器进一步要求真实预测整张图都是有效类别，即使 GT 为 ignore 也不能预测 255。只有显式 GT 自评允许保留 GT 的 ignore。
+预测必须是单通道/调色板整数 PNG，像素是连续的**评价 ID**，不是彩色可视化或 logits。VOC 命名为 `<id>.png`；ScanNet 为 `<scene>/<frame>.png`。ScanNet 模型若输出原始 NYU40 ID，必须在模型适配端先转换：1–40 减 1；原始 0 不属于预测候选类别。评价 ID 0 在 ScanNet 表示 wall，在 VOC 才表示背景。区域指标在有效 GT 像素上拒绝越界预测；`--metrics all` 的 V2 边界适配器进一步要求真实预测整张图都是有效类别，即使 GT 为 ignore 也不能预测 -1。只有显式 GT 自评允许保留 GT 的 ignore。
 
 ## ScanNet 类别词汇与提示词
 
@@ -120,6 +143,7 @@ python calculate/eval.py \
 | --- | --- | --- |
 | VOC2012 val，21 类 | `calculate/configs/voc2012.json` | `1 preprocess/PASCAL-VOC-2012/val_index.json` |
 | ScanNet-25k val，40 类 | `calculate/configs/scannet25k.json` | `1 preprocess/Scannet-25k/val_index.json` |
+| Pascal Context val，59 类 | `calculate/configs/pcontext59.json` | `1 preprocess/pcontext59/val_index.json` |
 
 | `--metrics` | 输出指标 | 统计实现 |
 | --- | --- | --- |
@@ -149,7 +173,7 @@ python calculate/eval.py --config calculate/configs/scannet25k.json \
 python calculate/eval.py --gt-as-prediction --sample-id 2007_000033 --metrics all
 ```
 
-预测为内部连续类别编号的整数 PNG：VOC 为 `<id>.png`，ScanNet 为 `<scene>/<frame>.png`；不是 RGB 可视化或 logits。缺少选定帧的预测会报错。含 Boundary IoU 的模式要求预测整张图均为有效类别（GT ignore 位置也不能预测 255）；GT 自评除外。
+预测为内部连续类别编号的整数 PNG：VOC 为 `<id>.png`，ScanNet 为 `<scene>/<frame>.png`；不是 RGB 可视化或 logits。缺少选定帧的预测会报错。含 Boundary IoU 的模式要求预测整张图均为有效类别（GT ignore 位置也不能预测 -1）；GT 自评除外。
 
 **路径规则：**显式传入的相对 `--config`、`--pred-dir`、`--output` 相对终端当前目录；配置内部的 `index/data_root` 相对项目根目录。索引内 GT 路径相对 `data_root`，预测路径相对 `--pred-dir`。
 
@@ -240,7 +264,8 @@ MetricEvaluator 按开关组合：
 | `index` | 计划保存索引的位置，如 `1 preprocess/MyDataset/val_index.json`；相对路径以项目根目录为基准 | 路径必填；目标文件可以尚不存在 |
 | `classes` | 按内部编号 `0..C-1` 排列的评价类别名称，如 `["road", "car", "person"]`；不要把 ignore 列为类别 | 生成索引前必填，不能用空列表代替实际词表 |
 | `source_label_ids` | 上述类别在原始 GT 中的编号，与 `classes` 逐项对应，如 `[7, 26, 24]`；编号不能重复 | 生成索引前必填 |
-| `ignore_index` | 内部忽略编号，当前通常填 `255`；不能与内部类别编号 `0..C-1` 重叠 | 生成索引前必填，`load_config()` 会校验 |
+| `source_ignore_ids` | 磁盘上需要忽略的编号；与 source_label_ids 不重叠，合起来等于 allowed_source_ids | 新配置应显式提供；兼容旧配置省略该字段 |
+| `ignore_index` | 内部忽略编号，当前统一填 `-1`；不能与内部类别编号 `0..C-1` 重叠 | 生成索引前必填，`load_config()` 会校验 |
 | `allowed_source_ids` | 原始 GT 中所有允许出现的编号，包含评价类别以及未标注/忽略编号；不在 `source_label_ids` 中的允许编号会映射为 ignore | 仅生成索引时可省略，评估前必填；建议现在填好 |
 | `protocol.version` | 当前填写 `"ovss-semantic-v1"` | 仅生成索引时可省略，评估前必填 |
 | `protocol.boundary_ratio` | 沿用当前协议填 `0.02` | 仅生成索引时可省略；建议现在填好，供完整评估使用 |
@@ -260,7 +285,8 @@ MetricEvaluator 按开关组合：
   "classes": ["road", "car", "person"],
   "source_label_ids": [7, 26, 24],
   "allowed_source_ids": [0, 7, 24, 26, 255],
-  "ignore_index": 255,
+  "source_ignore_ids": [0, 255],
+  "ignore_index": -1,
   "protocol": {
     "version": "ovss-semantic-v1",
     "boundary_ratio": 0.02,
@@ -269,7 +295,7 @@ MetricEvaluator 按开关组合：
 }
 ```
 
-这个例子中，评估时 GT 的 `7 → 0`、`26 → 1`、`24 → 2`，原始 `0/255 → ignore 255`；模型预测应直接保存内部编号 `0/1/2`。配置不需要预先填写模型预测目录，它由后续运行 `eval.py` 时的 `--pred-dir` 指定。
+这个例子中，评估时 GT 的 `7 → 0`、`26 → 1`、`24 → 2`，原始 `0/255 → ignore -1`；模型预测应直接保存内部编号 `0/1/2`。配置不需要预先填写模型预测目录，它由后续运行 `eval.py` 时的 `--pred-dir` 指定。
 
 **第 2 步：编写 `prepare.py`，生成验证索引。**
 
@@ -292,7 +318,7 @@ python "1 preprocess/MyDataset/prepare.py" --config calculate/configs/my_dataset
 | --- | --- |
 | 格式 | 每帧一张 `H×W` 整数类别 PNG，灰度或保留类别索引的调色板图；不能是 RGB 可视化、logits、实例编号或边界图 |
 | 编号 | 像素值 `i` 对应 `classes[i]`，取值为 `0..C-1`；VOC 为 `0..20`（0=背景），ScanNet val40 为 `0..39`（0=wall），不能直接输出 NYU40 的 `1..40` |
-| ignore | 使用 `--metrics all` 时，真实预测整张图均须为有效类别，包括 GT ignore 位置，不能填 255；`--gt-as-prediction` 是独立自检模式 |
+| ignore | 使用 `--metrics all` 时，真实预测整张图均须为有效类别，包括 GT ignore 位置，不能填 -1；`--gt-as-prediction` 是独立自检模式 |
 | 尺寸与位置 | 恢复到 GT 的高宽和空间位置；`--resize-prediction` 仅做最近邻缩放，不能还原裁剪位置或去除填充，且可能影响边界指标 |
 
 **预测根目录可自定，每帧保存路径必须是 `Path(预测根目录) / row["prediction"]`。** 保留索引要求的子目录、前导零和扩展名，不加 `_pred` 后缀：
@@ -345,14 +371,14 @@ python calculate/eval.py \
 - 同一数据集换模型：复用配置和索引，切换 `--pred-dir`；不同数据集同时切换 `--config`。仅比较类别语义、验证名单和指标协议一致的全量结果。
 - 只搬迁数据根目录：内部相对路径、文件内容和类别定义不变时，修改 `data_root` 即可复用索引。
 - 改 GT、验证划分或词表：核对后重新生成索引，已有预处理入口用 `--overwrite` 显式替换；GT 校验值或词表不匹配会导致评估报错，词表变化还需同步模型输出类别顺序。
-- 扩展到大词表：当前 GT 映射使用 `uint8`，`ignore_index=255` 时最多支持 255 个评价类别（`0..254`），更多类别需修改数据类型及导出逻辑。
+- 扩展到大词表：GT 映射输出 `int32`、ignore=-1，有效 ID 255 正常保留。大于 255 的磁盘类别编号使用 16 位 PNG 或相应的无损格式，模型导出不能强转 uint8；PNG 本身不存 -1。
 
 
 
 ## 新数据集接入流程速查（2026-12-09）
 
 1. **放置数据：**将图片、语义 GT 和验证集划分放在自定根目录（如 `0 datasets/MyDataset/` 或 `/data/MyDataset/`），保留明确的内部目录结构。
-2. **补充配置：**新建 `calculate/configs/my_dataset.json`：`dataset` 填数据集标识，`data_root` 填实际数据根目录，`index` 填计划输出路径 `1 preprocess/MyDataset/val_index.json`（文件可尚不存在）；`classes` 填有序类别名，`source_label_ids` 填逐项对应的原始 GT 编号，`allowed_source_ids` 填 GT 允许出现的全部编号，`ignore_index` 通常填 `255`；`protocol` 沿用 `version="ovss-semantic-v1"`、`boundary_ratio=0.02`、`bf_tolerances=[2,5]`。`text_classes` 等可选字段按需补充。
+2. **补充配置：**新建 `calculate/configs/my_dataset.json`：`dataset` 填数据集标识，`data_root` 填实际数据根目录，`index` 填计划输出路径 `1 preprocess/MyDataset/val_index.json`（文件可尚不存在）；`classes` 填有序类别名，`source_label_ids` 填逐项对应的原始 GT 编号，`allowed_source_ids` 填 GT 允许出现的全部编号，`source_ignore_ids` 明确列出磁盘忽略编号，`ignore_index` 填 `-1`；`protocol` 沿用 `version="ovss-semantic-v1"`、`boundary_ratio=0.02`、`bf_tolerances=[2,5]`。`text_classes` 等可选字段按需补充。
 3. **生成验证索引：**编写 `1 preprocess/MyDataset/prepare.py`，读取配置与验证划分，按实际目录组织图片/GT 路径，调用 `data.build_index()`；它会创建索引父目录并写入 `val_index.json`，此时无需模型预测。
 4. **按索引推理并保存：**让模型对索引列出的图片推理，将结果转换为与 `classes` 顺序一致的二维整数类别 PNG（`0..C-1`，与 GT 尺寸和位置对齐）。预测根目录可自定，每帧必须保存到 **`预测根目录 / 样本记录的 prediction`**；例如 `prediction="scene01/000001.png"`，就保留该子目录和文件名，不另加后缀。
 5. **离线评估：**运行 `python calculate/eval.py --config calculate/configs/my_dataset.json --pred-dir /你的预测根目录 --metrics all`。先加 `--limit 5` 检查前 5 个样本，确认后覆盖完整索引并去掉该参数做全量评估；同一数据集换模型时复用配置和索引，只切换预测目录。

@@ -5,26 +5,27 @@
 | 脚本 | 职责 |
 | --- | --- |
 | [debug_voc_boundary_masks.py](debug_voc_boundary_masks.py) | 复用 `data.py` 读取指定 VOC 样本，检查并显示 GT 类别区域、一像素轮廓和评价边界带；提供共用的样本读取函数，不计算预测指标。 |
-| [simulate_boundary_predictions.py](simulate_boundary_predictions.py) | 根据 GT 生成模拟预测；支持选择 VOC/ScanNet、单帧/前 N 帧/全量、case ID；指定 `--output` 可导出预测标签，供正式评估入口使用；不提边界、不算分。 |
+| [simulate_boundary_predictions.py](simulate_boundary_predictions.py) | 根据 GT 生成模拟预测；支持选择 VOC/ScanNet/PC-59、单帧/前 N 帧/全量、case ID；指定 `--output` 可导出预测标签，供正式评估入口使用；不提边界、不算分。 |
 | [debug_voc_boundary_iou.py](debug_voc_boundary_iou.py) | 串联读取和模拟预测，统一提取两侧边界；默认官方 RLE 统计，打印逐类分数，显示区域、边界和指标图；显式 compare 可核对历史 NumPy 实现。 |
 
 **三者关系：第一个负责读取和看清 GT，第二个负责构造预测，第三个把两者接起来完成评估与结果展示。** 默认交互示例在内存中调试；模拟器显式指定 `--output` 时才保存标签。
 
 ## 模拟预测命令：选数据 → 选 case → 保存 → 正式评估
 
-在项目根目录、`datasetProcess` 环境中执行。不带任何参数仍保留原来的 VOC 单帧 8 场景展示；带参数时默认 VOC 首帧、case 7，只生成不显示、不保存，`--show` 才显示单帧，`--output` 才保存。
+在项目根目录、`datasetProcess` 环境中执行。不带任何参数仍保留原来的 VOC 单帧 8 场景展示；带参数时默认 VOC 首帧、case 7，只生成不显示、不保存，`--show` 保存单帧预览并尝试弹窗，`--save-preview` 可只保存预览；`--output` 才保存可用于评价的预测标签。
 
 | 参数 | 含义 |
 | --- | --- |
-| `--dataset voc2012/scannet25k` | 选择项目已有配置和固定验证集 |
+| `--dataset voc2012/scannet25k/pcontext59` | 选择项目已有配置和固定验证集 |
 | `--index 1` | 单帧，固定名单序号从 0 开始 |
 | `--sample-id 2007_000042` | 按精确样本 ID 选单帧；ScanNet 如 `scene0568_00/000000` |
 | `--limit 3` | 小批量：固定名单前 3 帧 |
 | `--all` | 全量固定验证集，逐帧生成，不加载训练集 |
 | `--case-id 7` | 一次只生成一个场景，ID 见下表 |
 | `--output calculate/runs/sim_voc_case7` | 新预测目录；已有目录拒绝覆盖，相对路径按项目根目录解析 |
-| `--show` | 显示该帧的 GT 和预测；仅支持单帧 |
-| `--fill-class-id 0` | ignore、越界和漏检区域的预测填充值；VOC 0=背景，ScanNet 0=wall |
+| `--show` | 先保存 GT/预测彩色预览，再尝试弹窗；GUI 等待窗口关闭，无窗口后端保存后直接返回 |
+| `--save-preview test/outputs/preview.png` | 保存单帧彩色预览到指定 PNG；单独使用时不弹窗，已有文件拒绝覆盖 |
+| `--fill-class-id 0` | ignore、越界和漏检区域的预测填充值；VOC 0=背景，ScanNet 0=wall，PC-59 0=aeroplane |
 
 四种范围参数互斥；不指定范围时为序号 0。默认每帧自动选择目标和错类；`--target-class-id`、`--wrong-class-id` 可手动指定内部编号，手动目标必须在每个选中样本中存在。
 
@@ -39,7 +40,7 @@
 | 6 | `all_fill_class` | 整图预测为填充类别；VOC 默认是全背景 |
 | 7 | `random_perturbation` | 完整区域随机形变；`--perturbation-factor 30 --smooth-sigma 12 --random-seed 42` |
 
-命令行扰动默认值沿用原 `main()` 的 30/12/42；Python 函数自身默认值不变。种子每帧重置为同一指定值，因此同一帧单独生成和放在批量里生成的结果一致。形变采用最近邻，类别编号不会被插值改变。
+命令行默认扰动参数为 50/12/42；无参数演示为 30/12/42。种子每帧重置为同一指定值，因此同一帧单独生成和放在批量里生成的结果一致。形变采用最近邻，类别编号不会被插值改变。
 
 ```bash
 # 1. 单帧查看，不保存：VOC 序号 1，随机形变。
@@ -76,9 +77,26 @@ python -B calculate/third_party_process/scripts/eval_boundary.py \
 └─ scene0568_00/000000.png  ScanNet 示例：保留场景子目录（两种数据集分开导出）
 ```
 
-预测文件是 **H×W、uint8、单通道 PNG**，像素就是内部类别编号：VOC `0..20`，ScanNet `0..39`；不是彩色展示图、边界图或原始 ScanNet `1..40` 标签。尺寸与对应 GT 一致，不含 ignore=255。GT 本身保持不变。`simulation.json` 的 `status=complete` 表示导出完成；失败时保留已生成文件并标记 `failed`。
+预测文件是 **H×W、uint8、单通道 PNG**，像素就是内部类别编号：VOC `0..20`，ScanNet `0..39`、PC-59 `0..58`；不是彩色展示图、边界图或原始 ScanNet `1..40` 标签。尺寸与对应 GT 一致，不含内部 ignore=-1。GT 本身保持不变。`simulation.json` 的 `status=complete` 表示导出完成；失败时保留已生成文件并标记 `failed`。
 
 命令行数据流：`parse_arguments()` → `load_config/load_index` → `select_samples()` → 每帧 `read_gt()` → `generate_prediction_cases(case_ids=[ID])` → `save_prediction_labels()`。生成器默认仍返回全部 8 个场景，现有 Python 调用不用修改。正式评价仍由 `eval_boundary.py` 完成。
+
+
+### `--show` 停在 `plt.show()` 时怎么调试
+
+`plt.show()` 在普通 GUI 脚本中会等待窗口关闭，调试器停在那里不代表标签生成仍在计算。当前流程先完成预测保存、写出 `simulation.json` 的 complete 状态及评估命令，再处理预览。`--show` 会先把预览保存到 `test/outputs/simulation_previews/<样本>_<时间>.png`，无窗口后端（如 Agg）直接返回；有 GUI 时明确提示等待窗口关闭。
+
+如果只想检查图像，不需要弹窗：
+
+```bash
+python calculate/third_party_process/tests/simulate_boundary_predictions.py \
+  --dataset pcontext59 --index 0 \
+  --save-preview test/outputs/pc59_preview.png
+```
+
+该文件已存在时换一个名字。`--save-preview` 使用 Agg 保存，不依赖桌面环境。VS Code 也可直接选择新增的 **sim输出调试：PC59无窗口预览（保存PNG）** 配置，每次生成独立预览文件。原交互调试配置仍保留。
+
+彩色预览图不能作为评价输入。需要导出整数预测标签时，另加 `--output calculate/runs/<新预测目录>`。预览失败或窗口仍在等待，不影响此前已经完成的标签导出；`simulation.json` 的状态描述的是模拟预测生成/导出。
 
 ## 函数调用树：调试时先看这里
 

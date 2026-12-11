@@ -253,11 +253,11 @@ class MetricChecks(unittest.TestCase):
     # 只有词表映射测试读取两个数据集配置，其余测试只操作内存数组。
     def test_dataset_label_vocabularies(self):
         # 完整枚举 ScanNet 原始 0..40：仅 0 被忽略，1..40 必须逐项保留。
-        # 同时确认 VOC 的背景 0 和 ignore=255 不被 ScanNet 的规则误改。
+        # 同时确认 VOC 的背景 0 保留，磁盘 ignore=255 统一为内部 -1。
         from data import PROJECT, load_config, map_gt_labels
         scan = load_config(PROJECT / "calculate/configs/scannet25k.json")
         raw = np.arange(41, dtype=np.uint8).reshape(1, 41)
-        expected = np.array([[255, *range(40)]], dtype=np.uint8)
+        expected = np.array([[-1, *range(40)]], dtype=np.int32)
         np.testing.assert_array_equal(map_gt_labels(scan, raw), expected)
         self.assertEqual(scan["classes"][21], "ceiling")
         self.assertEqual(scan["classes"][37:], ["otherstructure", "otherfurniture", "otherprop"])
@@ -266,7 +266,8 @@ class MetricChecks(unittest.TestCase):
             map_gt_labels(scan, np.array([[41]], dtype=np.uint8))
         voc = load_config(PROJECT / "calculate/configs/voc2012.json")
         raw = np.array([[*range(21), 255]], dtype=np.uint8)
-        np.testing.assert_array_equal(map_gt_labels(voc, raw), raw)
+        np.testing.assert_array_equal(map_gt_labels(voc, raw),
+                                      np.array([[*range(21), -1]], dtype=np.int32))
 
     def test_manual_iou_and_absent_class(self):
         # 两个出现的类别各有 TP=1、并集=3，因此 mIoU 应为 1/3。

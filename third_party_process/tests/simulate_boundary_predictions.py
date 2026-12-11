@@ -8,6 +8,7 @@
 预测全为内部有效编号，可直接作为 eval_boundary.py 的 --pred-dir。
 """
 import argparse
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 import shlex
@@ -33,6 +34,7 @@ CASE_NAMES = (
 DATASET_CONFIGS = {
     "voc2012": "calculate/configs/voc2012.json",
     "scannet25k": "calculate/configs/scannet25k.json",
+    "pcontext59": "calculate/configs/pcontext59.json",
 }
 
 
@@ -301,10 +303,45 @@ def preview_default_sample():
     print("GT ignore 填充为背景0；partial_missing 将一半所选目标区域改为背景；本脚本不提取边界。")
     print(f"random_perturbation：最大位移{perturbation_factor}px，"
           f"平滑尺度{smooth_sigma}px，种子{random_seed}。")
+    preview_prediction(gt, cases, config, row["id"], show=True)
+
+
+def preview_prediction(gt, cases, config, sample_id, *, show=False, save_preview=None):
+    """先保存可查看的预览，再按需等待 GUI；无窗口后端直接返回。"""
+    import matplotlib
+    if not show:
+        # 保存预览无需 GUI；即使机器的默认 GUI 后端不可用也能绘图。
+        matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    create_prediction_figure(gt, cases, config["classes"], row["id"],
-                             map_kind="labels", ignore_index=config["ignore_index"])
-    plt.show()
+
+    if save_preview is None:
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S_%fZ")
+        safe_id = sample_id.replace("/", "_").replace("\\", "_")
+        save_preview = PROJECT_ROOT / "test/outputs/simulation_previews" / f"{safe_id}_{stamp}.png"
+    else:
+        save_preview = project_path(save_preview)
+    if save_preview.suffix.lower() != ".png":
+        raise ValueError("--save-preview 必须是 PNG 文件路径")
+    save_preview.parent.mkdir(parents=True, exist_ok=True)
+    figure = create_prediction_figure(gt, cases, config["classes"], sample_id,
+                                      map_kind="labels", ignore_index=config["ignore_index"])
+    try:
+        with save_preview.open("xb") as handle:
+            figure.savefig(handle, format="png", dpi=140, bbox_inches="tight")
+        print(f"预览图已保存：{save_preview.resolve()}（彩色展示图，不是评价标签）", flush=True)
+        if show:
+            backend = matplotlib.get_backend()
+            if figure.canvas.required_interactive_framework is None:
+                print(f"Matplotlib backend={backend} 无桌面窗口；请在编辑器中打开上述 PNG。", flush=True)
+            else:
+                print(f"Matplotlib backend={backend}：正在等待预览窗口关闭。"
+                      "调试器停在 show 是窗口事件循环；无窗口需求请仅使用 --save-preview。", flush=True)
+                # 结果可以正常输出，浏览结果暂且保存至：{工作空间}/test/outputs/simulation_previews
+                # 正式预测模拟结果保存至目录：{工作空间}/calculate/runs
+                # plt.show(block=True)
+    finally:
+        plt.close(figure)
+    return save_preview
 
 
 def parse_arguments(argv=None):
@@ -320,14 +357,15 @@ def parse_arguments(argv=None):
     scope.add_argument("--all", action="store_true", help="完整固定验证集，逐帧处理")
     parser.add_argument("--case-id", type=int, choices=range(len(CASE_NAMES)), default=7)
     parser.add_argument("--output", help="新预测目录；相对路径以项目根目录为基准；不允许覆盖")
-    parser.add_argument("--show", action="store_true", help="显示单帧 GT/预测；批量不支持")
+    parser.add_argument("--show", action="store_true", help="保存单帧预览并弹窗；等待窗口关闭，无 GUI 时仅保存")
+    parser.add_argument("--save-preview", help="保存单帧彩色预览 PNG；单独使用时不弹窗，不覆盖已有文件")
     parser.add_argument("--fill-class-id", type=int, default=0, help="内部填充编号，默认 0：VOC 背景 / ScanNet wall")
     parser.add_argument("--target-class-id", type=int, help="默认每帧自动选目标；手动指定的类别必须在该帧存在")
     parser.add_argument("--wrong-class-id", type=int, help="默认自动选错类，使用内部编号")
     parser.add_argument("--small-shift", type=int, default=3)
     parser.add_argument("--large-shift", type=int, default=12)
     parser.add_argument("--missing-fraction", type=float, default=0.5)
-    parser.add_argument("--perturbation-factor", type=float, default=50.0, help="随机形变最大位移，px")
+    parser.add_argument("--perturbation-factor", type=float, default=30.0, help="随机形变最大位移，px")
     parser.add_argument("--smooth-sigma", type=float, default=12.0, help="形变平滑尺度，px")
     parser.add_argument("--random-seed", type=int, default=42, help="每帧使用相同种子，单帧/批量结果一致")
     args = parser.parse_args(argv)
@@ -395,8 +433,15 @@ def run_simulation(args):
     config_path = project_path(DATASET_CONFIGS[args.dataset])
     config = load_config(config_path)
     rows = select_samples(load_index(config), args)
-    if args.show and len(rows) != 1:
-        raise ValueError("--show 仅支持单帧，批量导出请去掉该参数")
+    save_preview = getattr(args, "save_preview", None)
+    if (args.show or save_preview) and len(rows) != 1:
+        raise ValueError("--show/--save-preview 仅支持单帧，批量导出请去掉预览参数")
+    if save_preview:
+        preview_path = project_path(save_preview)
+        if preview_path.suffix.lower() != ".png":
+            raise ValueError("--save-preview 必须是 PNG 文件路径")
+        if preview_path.exists():
+            raise FileExistsError(preview_path)
     num_classes = len(config["classes"])
     validate_class_id(args.fill_class_id, num_classes, "fill_class_id")
     parameters = dict(target_class_id=args.target_class_id, wrong_class_id=args.wrong_class_id,
@@ -411,6 +456,8 @@ def run_simulation(args):
                     "--config", str(config_path), "--pred-dir", str(output)] if output else None
     if output:
         paths = [prediction_output_path(output, row) for row in rows]
+        if save_preview and project_path(save_preview).resolve() in [p.resolve() for p in paths]:
+            raise ValueError("彩色预览不能与预测标签使用同一路径")
         if len(set(paths)) != len(paths):
             raise ValueError("固定名单中存在重复的 prediction 路径")
         if args.limit is not None:
@@ -445,11 +492,6 @@ def run_simulation(args):
             metadata["processed_samples"] = number
             if number == 1 or number % 100 == 0 or number == len(rows):
                 print(f"{number}/{len(rows)} {row['id']} shape={prediction.shape}")
-            if args.show:
-                import matplotlib.pyplot as plt
-                create_prediction_figure(gt, cases, config["classes"], row["id"],
-                                         map_kind="labels", ignore_index=config["ignore_index"])
-                plt.show()
         metadata["status"] = "complete"
     except Exception as error:
         metadata.update(status="failed", error=str(error))
@@ -459,7 +501,10 @@ def run_simulation(args):
     if output:
         print(f"模拟预测目录：{output}\n下一步评估命令（会保存指标结果）：\n{shlex.join(eval_command)}")
     else:
-        print("未指定 --output，仅在内存生成模拟预测；未保存文件。")
+        print("未指定 --output，仅在内存生成模拟预测；未保存可用于评价的标签 PNG。", flush=True)
+    # 模拟生成/导出已完成且状态已落盘，再进入可选 GUI 事件循环。
+    if args.show or save_preview:
+        preview_prediction(gt, cases, config, row["id"], show=args.show, save_preview=save_preview)
     return metadata
 
 
