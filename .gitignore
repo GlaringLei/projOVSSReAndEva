@@ -1,18 +1,34 @@
-# 你的中间产物、数据、输出
-data/
-runs/
+# 原始数据、运行结果与恢复备份；脚本和固定评估索引仍纳入 Git
+/0 datasets/
+/calculate/data/
+/calculate/runs/
+/test/outputs/
+/calculate_recovered_*.tar.gz
 
-# Python 缓存
+# Python 缓存与测试缓存
 __pycache__/
 *.py[cod]
-*$py.class
+.pytest_cache/
+.ipynb_checkpoints/
 
-# 环境、本地配置
-.env
+# 本地虚拟环境与环境变量；保留可共享的配置示例
 .venv/
 venv/
+.env
+.env.*
+!.env.example
 
-# IDE
+# 本地工具、凭据与编辑器设置
+/.aws/
+/.agents/
+/.codex/
+/.vscode/
 .idea/
-.vscode/
 *.swp
+.DS_Store
+
+# 模型权重；第三方源码及 requirements、environment.yml 正常纳入 Git
+*.pt
+*.pth
+*.ckpt
+*.onnx
