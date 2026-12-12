@@ -42,6 +42,68 @@ python calculate/eval.py \
 
 新增数据集时，补充配置和 `prepare.py` 生成固定索引；只有原始标注格式不符合读取要求时，才另做格式转换。详细约定与回归调试见 [calculate/README.md](calculate/README.md)。
 
+### 推荐的数据集结构（按当前工作空间）
+
+当前使用 **PASCAL VOC 2012、ScanNet-25k 和 Pascal Context-59**。建议保持下面的目录层级，与现有配置和固定索引直接对应。数据可以实际存放在其他磁盘，通过软链接接入 `0 datasets/`；当前 `PASCAL-VOC-2012/VOC2012`、`Scannet-25k/data` 和 `pcontext59` 都是这样的入口。换机器时重新建立链接或放入实际目录即可，无需沿用本机的绝对路径。
+
+下图列出当前评估和数据复现相关的主要内容，其他原有文件可以继续保留。
+
+```text
+0 datasets/
+├── PASCAL-VOC-2012/
+│   └── VOC2012/                         # voc2012.json 的 data_root
+│       ├── JPEGImages/                  # 原始 RGB：<id>.jpg
+│       ├── SegmentationClass/           # 语义 GT：<id>.png
+│       └── ImageSets/
+│           └── Segmentation/
+│               ├── train.txt
+│               ├── val.txt              # 当前验证名单来源
+│               └── trainval.txt
+├── Scannet-25k/
+│   └── data/                            # scannet25k.json 的 data_root
+│       ├── metadata/
+│       │   └── official/
+│       │       ├── scannetv2_train.txt
+│       │       ├── scannetv2_val.txt     # 当前验证场景名单来源
+│       │       └── scannetv2_test.txt
+│       └── scannet_frames_25k/
+│           └── <scene>/                 # 如 scene0568_00
+│               ├── color/<frame>.jpg    # 如 000000.jpg
+│               └── label/<frame>.png    # 同帧的 NYU40 语义 GT
+└── pcontext59/                          # pcontext59.json 的 data_root
+    ├── VOCtrainval_03-May-2010.tar       # 核心备份：原始 VOC2010 图片和划分
+    ├── trainval.tar.gz                  # 核心备份：原始 Context MAT 标注和词表
+    ├── pc59_mapping.json                # 核心备份：已核对的 59 类映射
+    ├── preprocess_pc59.py               # 核心备份：GT 转换及校验脚本
+    ├── README_PC59.md                   # 核心备份：环境、转换和复现说明
+    ├── VOCdevkit/VOC2010/               # 从 VOC2010 原始包解压
+    ├── trainval/                        # 从 Context 原始包解压，含 <id>.mat
+    ├── labels.txt                      # 从 Context 原始包解压的原始类别词表
+    ├── JPEGImages/                     # 相对链接 → VOCdevkit/VOC2010/JPEGImages
+    ├── Labels_59/                      # 转换后的语义 GT：<id>.png
+    ├── train.txt                       # 4,998 张，来自 VOC2010 ImageSets/Main
+    ├── val.txt                         # 5,105 张，来自 VOC2010 ImageSets/Main
+    └── preprocess_report.json          # 转换与校验报告，由脚本生成
+```
+
+三个数据集与框架的对应关系如下；表中的路径都相对于工作空间根目录，验证数量以当前已保存的 `val_index.json` 为准。
+
+| 数据集 | 配置文件（位于 `calculate/configs/`） | `data_root` | 固定验证索引 | 当前验证数量 |
+| --- | --- | --- | --- | --- |
+| VOC2012 | `voc2012.json` | `0 datasets/PASCAL-VOC-2012/VOC2012` | `1 preprocess/PASCAL-VOC-2012/val_index.json` | 1,449 张 |
+| ScanNet-25k | `scannet25k.json` | `0 datasets/Scannet-25k/data` | `1 preprocess/Scannet-25k/val_index.json` | 5,436 帧 |
+| PC-59 | `pcontext59.json` | `0 datasets/pcontext59` | `1 preprocess/pcontext59/val_index.json` | 5,105 张 |
+
+**VOC2012 与 ScanNet-25k：保留现有数据布局即可。** VOC 使用 `SegmentationClass/`，不使用实例标注 `SegmentationObject/`；GT 的 `0..20` 为有效类别（包含背景），`255` 为忽略。ScanNet 使用验证场景内的 `color/` 和 `label/`；当前 25k 数据的 `label/` 已是 NYU40 编号，`1..40` 为有效类别、`0` 为忽略，读取时映射到评价 ID `0..39`。其他深度、位姿、实例数据和本地实验子目录可原样保留，当前语义指标评估不读取它们。
+
+**PC-59：核心文件和数据已另行打包上传网盘，恢复时按上述结构放置。** 从头重建需要保留图中标注“核心备份”的五个文件；下载后按包内 `README_PC59.md` 配置转换依赖，在数据集目录解压两个原始包，再运行 `preprocess_pc59.py`，即可生成图片入口、`Labels_59/`、训练/验证名单和校验报告。若已恢复完整的生成数据，可直接复用；移动目录时须同时保留 `VOCdevkit/VOC2010/`，确保 `JPEGImages` 的相对链接有效。
+
+PC-59 的 GT 是 `Labels_59/` 中转换后的 PNG：`1..59` 为有效类别、`0` 为忽略，评估读取时映射到 `0..58`。不要用 VOC 的 `SegmentationClass/` 或 `ImageSets/Segmentation/` 替代 Context 的 GT 和名单。`59_context_labels.tar.gz` 是作者模型预测包，不是 GT，也不是本项目恢复数据所需的文件。
+
+**接回工作空间时：**先确认三个配置中的 `data_root` 能访问上述目录，再复用 `1 preprocess/` 中的固定索引。只迁移存储位置、文件内容未变时，无需重新生成索引；若重新转换 PC-59 导致 GT 文件 SHA-256 与旧索引不一致，应先核对标签和名单，再通过对应 `prepare.py --overwrite` 显式更新索引。`preprocess_report.json` 是数据转换报告，不能替代评估用的 `val_index.json`。
+
+`0 datasets/` 已由根目录 `.gitignore` 忽略，克隆代码仓库不会同时取得数据或这些软链接；数据通过原始数据包或网盘备份单独恢复，仓库保留评估配置、索引生成脚本和固定索引。
+
 ## 目录一眼看懂
 
 ```text
