@@ -32,3 +32,6 @@ venv/
 *.pth
 *.ckpt
 *.onnx
+
+# 已复现的模型在相应数据集下的预测结果
+/preds/

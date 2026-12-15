@@ -13,6 +13,7 @@ import numpy as np
 from PIL import Image
 
 PROJECT = Path(__file__).resolve().parents[1]
+SIMULATION_FORMAT = "gt-ignore-mask-v1"
 
 
 def sha256(blob):
@@ -154,6 +155,45 @@ def map_gt_labels(config, raw):
     for target, source in enumerate(config["source_label_ids"]):
         mapped[raw == source] = target
     return mapped
+
+
+def simulation_png_ignore(num_classes):
+    """模拟图单独保留一个无符号 PNG 编号，避免覆盖有效类别 255。"""
+    if num_classes > 65535:
+        raise ValueError("模拟 PNG 没有可用的 ignore 编号")
+    return 255 if num_classes <= 255 else 65535
+
+
+def is_masked_simulation(directory, config):
+    """只有显式标记的新模拟目录允许还原 ignore，旧导出和普通预测按原规则读取。"""
+    if not directory:
+        return False
+    path = Path(directory) / "simulation.json"
+    if not path.is_file():
+        return False
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    if "simulation_format" not in manifest:
+        return False
+    if (manifest["simulation_format"] != SIMULATION_FORMAT
+            or manifest.get("status") != "complete"
+            or manifest.get("dataset") != config["dataset"]
+            or manifest.get("index_sha256") != sha256(project_path(config["index"]).read_bytes())
+            or manifest.get("png_ignore_id") != simulation_png_ignore(len(config["classes"]))):
+        raise ValueError(f"模拟预测未完成或与配置、索引、编码不匹配：{path}")
+    return True
+
+
+def read_simulation_prediction(directory, row, gt, config):
+    """按模拟协议解码，不允许通过额外的 ignore 隐藏有效区域的预测错误。"""
+    pred = read_prediction(directory, row, gt.shape).astype(np.int32)
+    count = len(config["classes"])
+    ignored = pred == simulation_png_ignore(count)
+    if not np.array_equal(ignored, gt == config["ignore_index"]):
+        raise ValueError(f"{row['id']}: 模拟预测与 GT 的 ignore 位置不一致")
+    if np.any(~ignored & ((pred < 0) | (pred >= count))):
+        raise ValueError(f"{row['id']}: 模拟预测含无效类别编号")
+    pred[ignored] = config["ignore_index"]
+    return pred
 
 
 def read_prediction(directory, row, shape, resize=False):

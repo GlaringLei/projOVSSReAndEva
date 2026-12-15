@@ -8,7 +8,7 @@
 
 区域 IoU/mIoU 现默认调用 MMSegmentation 官方接口，新增 `IoU_eval.py` 及官方/历史对照模式，详见 [区域指标实现和测试](third_party_process/scripts/README.md#区域-iou--mioummsegmentation)。核心调用链为 `eval.py → scripts/IoU_eval.py → scripts/IoU_statistics.py`（多指标模式通过 `metrics.MetricEvaluator` 组合；共享 `evaluation_run.py` 调用 `data.py` 并保存结果）。原 `metrics.Evaluator` 保留用于历史结果对照。
 
-当前支持 **VOC2012 Segmentation val（21 类）**、**ScanNet-25k v2 val 场景帧（NYU40，40 类）** 和 **Pascal Context val（PC-59，5,105 张）**。只评价 2D 语义标签，不读取实例标签、深度或训练集。
+当前支持 **VOC2012 Segmentation val（21 类或 20 类）**、**ScanNet-25k v2 val 场景帧（NYU40，40 类）** 和 **Pascal Context val（PC-59 或 PC-60，5,105 张）**。只评价 2D 语义标签，不读取实例标签、深度或训练集。
 
 
 ## 统一标签接口（2026-12-11）
@@ -18,7 +18,7 @@
 - `classes[i]` 是评价 ID/模型通道 i 的类别名称，也是模型 OV 词表来源；如配置有 `text_classes`，它是同序的文本别名，不改变 ID。
 - `source_label_ids[i]` 是本配置读取的磁盘 GT 编号，不是预测编号。PC-59 配置读取 Labels_59 PNG，故使用 1..59；原始 MAT ID 仅记录在 label_vocabulary 中。
 - `source_ignore_ids` 明确磁盘忽略值：VOC 为 [255]，ScanNet/PC59 为 [0]；与评价类别来源不重叠。声明此字段时，加载器检查二者恰好覆盖 allowed_source_ids，防止静默遗漏类别。
-- 三份配置均使用 `ignore_index=-1`，`data.py` 输出有符号 `int32`；磁盘 GT、原有 VOC/ScanNet 固定索引和指标公式不变。255 没有全局特殊含义。
+- 当前配置均使用 `ignore_index=-1`，`data.py` 输出有符号 `int32`。255 没有全局特殊含义。
 - 预测仍为同序的 0..C-1；模型适配端负责类别顺序、尺寸和位置。真实预测不输出 ignore，GT 自评使用独立开关。
 - PC-59 配置位于 `configs/pcontext59.json`；通过 `python "1 preprocess/pcontext59/prepare.py"` 建立固定索引。模型预测为 `<id>.png`，按 val_index.json 逐项对应。
 
@@ -82,7 +82,9 @@ calculate/
 
 ScanNet 25k 的 `label` 已是 NYU40 编码，**不再用 TSV 做 raw-ID → NYU40 转换**。当前恢复为本项目 **val40** 协议，所有 40 个语义类别均保留。此前 val20 是 ScanNet 官方 benchmark 的 20 类筛选，与 VOC 类别无关；旧 val20 结果单独保留，不能与 val40 或官方 test 成绩混用。依据：[ScanNet 数据及类别说明](https://kaldir.vc.in.tum.de/scannet_benchmark/documentation)、[官方评估类别 ID](https://github.com/ScanNet/ScanNet/blob/master/BenchmarkScripts/3d_evaluation/evaluate_semantic_label.py)。
 
-预测必须是单通道/调色板整数 PNG，像素是连续的**评价 ID**，不是彩色可视化或 logits。VOC 命名为 `<id>.png`；ScanNet 为 `<scene>/<frame>.png`。ScanNet 模型若输出原始 NYU40 ID，必须在模型适配端先转换：1–40 减 1；原始 0 不属于预测候选类别。评价 ID 0 在 ScanNet 表示 wall，在 VOC 才表示背景。区域指标在有效 GT 像素上拒绝越界预测；`--metrics all` 的 V2 边界适配器进一步要求真实预测整张图都是有效类别，即使 GT 为 ignore 也不能预测 -1。只有显式 GT 自评允许保留 GT 的 ignore。
+真实预测必须是单通道/调色板整数 PNG，像素是连续的**评价 ID**。VOC 命名为 `<id>.png`，ScanNet 为 `<scene>/<frame>.png`。ScanNet 模型若输出原始 NYU40 ID，必须在模型适配端将 1–40 减 1。评价 ID 0 在 ScanNet 表示 wall，在 VOC20 和 PC-59 表示 aeroplane，在 VOC21 和 PC-60 表示 background。区域指标在有效 GT 像素上拒绝越界预测，V2 边界适配器进一步要求真实预测整张图都是有效类别，即使 GT 为 ignore 也不能预测 -1。
+
+[模拟器](third_party_process/tests/README.md)导出的新版目录在 `simulation.json` 中标记 `gt-ignore-mask-v1`。使用 `--pred-dir` 读取该目录时，框架还原并核对模拟图与 GT 的 ignore 位置，将结果标记为 `simulation`。这类测试使用了 GT 的有效区域，不能当作真实模型成绩。
 
 ## ScanNet 类别词汇与提示词
 
@@ -142,6 +144,8 @@ python calculate/eval.py \
 | 数据集 | `--config` | 配置中 `index` 指向 |
 | --- | --- | --- |
 | VOC2012 val，21 类 | `calculate/configs/voc2012.json` | `1 preprocess/PASCAL-VOC-2012/val_index.json` |
+| VOC2012 val，20 类 | `calculate/configs/voc2012-VOC20.json` | `1 preprocess/PASCAL-VOC-2012-VOC20/val_index.json` |
+| Pascal Context val，60 类 | `calculate/configs/pcontext60.json` | `1 preprocess/pcontext60/val_index.json` |
 | ScanNet-25k val，40 类 | `calculate/configs/scannet25k.json` | `1 preprocess/Scannet-25k/val_index.json` |
 | Pascal Context val，59 类 | `calculate/configs/pcontext59.json` | `1 preprocess/pcontext59/val_index.json` |
 
@@ -173,7 +177,7 @@ python calculate/eval.py --config calculate/configs/scannet25k.json \
 python calculate/eval.py --gt-as-prediction --sample-id 2007_000033 --metrics all
 ```
 
-预测为内部连续类别编号的整数 PNG：VOC 为 `<id>.png`，ScanNet 为 `<scene>/<frame>.png`；不是 RGB 可视化或 logits。缺少选定帧的预测会报错。含 Boundary IoU 的模式要求预测整张图均为有效类别（GT ignore 位置也不能预测 -1）；GT 自评除外。
+预测为内部连续类别编号的整数 PNG。缺少选定帧的预测会报错。含 Boundary IoU 的模式要求真实预测整张图均为有效类别。GT 自评与保留 GT ignore 的模拟目录分别使用专门的校验规则。
 
 **路径规则：**显式传入的相对 `--config`、`--pred-dir`、`--output` 相对终端当前目录；配置内部的 `index/data_root` 相对项目根目录。索引内 GT 路径相对 `data_root`，预测路径相对 `--pred-dir`。
 

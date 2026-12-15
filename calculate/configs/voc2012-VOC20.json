@@ -1,0 +1,11 @@
+{
+  "dataset": "PASCAL-VOC-2012-val20",
+  "data_root": "0 datasets/PASCAL-VOC-2012/VOC2012",
+  "index": "1 preprocess/PASCAL-VOC-2012-VOC20/val_index.json",
+  "classes": ["aeroplane", "bicycle", "bird", "boat", "bottle", "bus", "car", "cat", "chair", "cow", "diningtable", "dog", "horse", "motorbike", "person", "pottedplant", "sheep", "sofa", "train", "tvmonitor"],
+  "source_label_ids": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20],
+  "allowed_source_ids": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 255],
+  "source_ignore_ids": [0, 255],
+  "ignore_index": -1,
+  "protocol": {"version": "ovss-semantic-v1", "boundary_ratio": 0.02, "bf_tolerances": [2, 5]}
+}

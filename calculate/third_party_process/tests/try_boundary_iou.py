@@ -29,13 +29,13 @@ for index in sample_indices:
     _, row, rgb, gt = load_first_voc_sample(index=index)
     cases = generate_prediction_cases(
         gt, len(config["classes"]),
-        ignore_index=config["ignore_index"], fill_class_id=0,  # VOC 背景是 0。
+        ignore_index=config["ignore_index"], background_id=0,  # VOC21 背景是 0。
         perturbation_factor=6.0, smooth_sigma=12.0, random_seed=42,
     )
     pred = cases[case_name]  # H×W 的完整预测标签图，不是 RGB，也不是边界图。
 
     # 第 4 步：两侧自动提边界并累计；maps 可在断点中查看或交给绘图函数。
-    maps = evaluator.update(prediction=pred, target=gt)
+    maps = evaluator.update(prediction=pred, target=gt, simulation=True)
     print(row["id"], "RGB/GT/pred:", rgb.shape, gt.shape, pred.shape,
           "边界带宽:", maps["width_pixels"])
 

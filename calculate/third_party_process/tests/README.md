@@ -5,7 +5,7 @@
 | 脚本 | 职责 |
 | --- | --- |
 | [debug_voc_boundary_masks.py](debug_voc_boundary_masks.py) | 复用 `data.py` 读取指定 VOC 样本，检查并显示 GT 类别区域、一像素轮廓和评价边界带；提供共用的样本读取函数，不计算预测指标。 |
-| [simulate_boundary_predictions.py](simulate_boundary_predictions.py) | 根据 GT 生成模拟预测；支持选择 VOC/ScanNet/PC-59、单帧/前 N 帧/全量、case ID；指定 `--output` 可导出预测标签，供正式评估入口使用；不提边界、不算分。 |
+| [simulate_boundary_predictions.py](simulate_boundary_predictions.py) | 从 GT 生成模拟预测，支持 VOC21、VOC20、ScanNet、PC-59 和 PC-60，可按固定索引导出单帧、前 N 帧或全量。 |
 | [debug_voc_boundary_iou.py](debug_voc_boundary_iou.py) | 串联读取和模拟预测，统一提取两侧边界；默认官方 RLE 统计，打印逐类分数，显示区域、边界和指标图；显式 compare 可核对历史 NumPy 实现。 |
 
 **三者关系：第一个负责读取和看清 GT，第二个负责构造预测，第三个把两者接起来完成评估与结果展示。** 默认交互示例在内存中调试；模拟器显式指定 `--output` 时才保存标签。
@@ -16,7 +16,7 @@
 
 | 参数 | 含义 |
 | --- | --- |
-| `--dataset voc2012/scannet25k/pcontext59` | 选择项目已有配置和固定验证集 |
+| `--dataset` | `voc2012`、`voc2012voc20`（别名 `voc20`）、`scannet25k`、`pcontext59`、`pcontext60` |
 | `--index 1` | 单帧，固定名单序号从 0 开始 |
 | `--sample-id 2007_000042` | 按精确样本 ID 选单帧；ScanNet 如 `scene0568_00/000000` |
 | `--limit 3` | 小批量：固定名单前 3 帧 |
@@ -25,22 +25,41 @@
 | `--output calculate/runs/sim_voc_case7` | 新预测目录；已有目录拒绝覆盖，相对路径按项目根目录解析 |
 | `--show` | 先保存 GT/预测彩色预览，再尝试弹窗；GUI 等待窗口关闭，无窗口后端保存后直接返回 |
 | `--save-preview test/outputs/preview.png` | 保存单帧彩色预览到指定 PNG；单独使用时不弹窗，已有文件拒绝覆盖 |
-| `--fill-class-id 0` | ignore、越界和漏检区域的预测填充值；VOC 0=背景，ScanNet 0=wall，PC-59 0=aeroplane |
+| `--fill-class-id` | 可选，指定有效区域内的漏检、越界和 case 6 填充类。不会覆盖 GT ignore。 |
 
 四种范围参数互斥；不指定范围时为序号 0。默认每帧自动选择目标和错类；`--target-class-id`、`--wrong-class-id` 可手动指定内部编号，手动目标必须在每个选中样本中存在。
 
 | case ID | 名称 | 模拟内容 / 可调参数 |
 | --- | --- | --- |
-| 0 | `reference_prediction` | 已知 GT 原样保留，ignore 填成指定预测类别；不保证得分为 1 |
+| 0 | `reference_prediction` | 复制映射后的 GT，保留 ignore |
 | 1 | `small_shift` | 完整标签水平平移；`--small-shift 3` |
 | 2 | `large_shift` | 完整标签水平平移；`--large-shift 12` |
 | 3 | `partial_missing` | 丢掉目标部分区域；`--missing-fraction 0.5` |
 | 4 | `target_missing` | 丢掉整个目标区域 |
 | 5 | `wrong_class` | 目标区域改成另一类别 |
-| 6 | `all_fill_class` | 整图预测为填充类别；VOC 默认是全背景 |
+| 6 | `all_fill_class` | 全部有效像素预测为填充类别 |
 | 7 | `random_perturbation` | 完整区域随机形变；`--perturbation-factor 30 --smooth-sigma 12 --random-seed 42` |
 
-命令行默认扰动参数为 50/12/42；无参数演示为 30/12/42。种子每帧重置为同一指定值，因此同一帧单独生成和放在批量里生成的结果一致。形变采用最近邻，类别编号不会被插值改变。
+命令行默认扰动参数为 30/12/42。种子每帧重置为同一指定值，因此同一帧单独生成和放在批量里生成的结果一致。形变采用最近邻，类别编号不会被插值改变。
+
+所有场景固定保留映射后 GT 的 ignore 掩码。预览中灰色为 `-1`。只有配置的 `classes` 中名为 `background` 的类会被当作有效背景。无背景协议下，类别 0 也可以作为模拟目标。
+
+| 协议 | 评价 ID 0 | 磁盘 GT 中转成 ignore 的编号 |
+| --- | --- | --- |
+| VOC21 | background | 255 |
+| VOC20 | aeroplane | 0、255 |
+| PC-60 | background | 无 |
+| PC-59 | aeroplane | 0 |
+| ScanNet-25k | wall | 0 |
+
+以下命令可核对 VOC20 的参考预测及 5 张图的全部指标。
+
+```bash
+python calculate/third_party_process/tests/simulate_boundary_predictions.py \
+  --dataset voc2012voc20 --limit 5 --case-id 0 --output calculate/runs/sim_voc20_ref
+python calculate/eval.py --config calculate/configs/voc2012-VOC20.json \
+  --pred-dir calculate/runs/sim_voc20_ref --limit 5 --metrics all
+```
 
 ```bash
 # 1. 单帧查看，不保存：VOC 序号 1，随机形变。
@@ -77,7 +96,7 @@ python -B calculate/third_party_process/scripts/eval_boundary.py \
 └─ scene0568_00/000000.png  ScanNet 示例：保留场景子目录（两种数据集分开导出）
 ```
 
-预测文件是 **H×W、uint8、单通道 PNG**，像素就是内部类别编号：VOC `0..20`，ScanNet `0..39`、PC-59 `0..58`；不是彩色展示图、边界图或原始 ScanNet `1..40` 标签。尺寸与对应 GT 一致，不含内部 ignore=-1。GT 本身保持不变。`simulation.json` 的 `status=complete` 表示导出完成；失败时保留已生成文件并标记 `failed`。
+模拟图使用单通道 PNG，保留内部类别编号。PNG 无法存储负数，当前五个协议用 255 表示模拟 ignore，类别数超过 255 时改用 16 位 PNG 的 65535。请将 `simulation.json` 和 PNG 保存在同一预测根目录。两个评估入口通过 `--pred-dir` 识别 `simulation_format=gt-ignore-mask-v1`，检查导出完成状态和索引哈希，读回时还原 `-1` 并检查 ignore 位置与 GT 完全相同。此时运行记录为 `mode=simulation`。旧版模拟目录和真实预测继续使用完整类别图规则。
 
 命令行数据流：`parse_arguments()` → `load_config/load_index` → `select_samples()` → 每帧 `read_gt()` → `generate_prediction_cases(case_ids=[ID])` → `save_prediction_labels()`。生成器默认仍返回全部 8 个场景，现有 Python 调用不用修改。正式评价仍由 `eval_boundary.py` 完成。
 
@@ -134,7 +153,7 @@ main()
 ├─ load_first_voc_sample()                       复用 A：原始 GT → 内部类别编号 gt
 ├─ simulate_boundary_predictions.generate_prediction_cases(gt, ...)
 │  ├─ select_simulation_classes()             当前帧自动选择目标与错类
-│  ├─ prepare_prediction_labels()               保留已知类别，将 ignore 填成指定预测类别
+│  ├─ prepare_prediction_labels()               复制已映射 GT 并保留 ignore
 │  ├─ reference.copy()                          参考预测（不是 GT 自评，不保证得 1）
 │  ├─ shift_label_map()                         平移完整区域，空位填指定类别
 │  ├─ 改写目标区域像素                         部分漏检、全部漏检、错类、整图填充
@@ -146,7 +165,7 @@ main()
 │  └─ 每个场景独立执行：
 │     ├─ BoundaryIoUEvaluator(...)              新建累计器，不混合不同模拟场景
 │     ├─ evaluator.update(prediction_labels, gt_labels)
-│     │  ├─ validate_dense_labels()             GT 可含 ignore，预测只能为 0..C-1
+│     │  ├─ validate_dense_labels()             simulation=True 要求双方的 ignore 掩码相同
 │     │  ├─ label_to_boundary_map(gt_labels)    完整区域 → 官方函数 → GT 边界带
 │     │  ├─ label_to_boundary_map(prediction_labels)
 │     │  │                                      完整区域 → 官方函数 → 预测边界带
@@ -258,7 +277,7 @@ main()
 | `extract_gt_contour_map()` 返回前 | `contour_map` | H×W，-1 或类别 ID；只是一像素内轮廓，辅助显示 |
 | `label_to_boundary_map()` 类别循环 | `class_mask`、`boundary_band`、`boundary_map` | 区域 uint8 0/1 → 边界带 bool → 合成图 int32 -1/类别 ID |
 | 官方 `mask_to_boundary()` | `dilation`、`mask_erode` | 实际带宽与腐蚀后的内部区域；默认首图带宽 12px |
-| `generate_prediction_cases()` 返回前 | `cases["random_perturbation"]` 等 | H×W int32 完整预测类别图，仅 0..C-1；没有 -1 或 ignore |
+| `generate_prediction_cases()` 返回前 | `cases["random_perturbation"]` 等 | H×W int32 模拟图，有效区域为 0..C-1，GT ignore 保持 -1 |
 | `compute_binary_boundary_statistics()` 返回前 | `gt_rle`、`pred_rle`、`official_iou`、`intersection`、`union` | 当前类别的官方分数与交并像素数 |
 | `update_boundaries()` 累加之后 | `self.intersection`、`self.union`、`self.images` | 当前累计状态；同一模型多张图连续累加 |
 | `result()` 返回前 | `values`、`supported_ids`、`mean` | 逐类分数、实际参与均值的类别和最终均值 |
@@ -332,20 +351,20 @@ python -B calculate/third_party_process/tests/simulate_boundary_predictions.py
 | `boundary_maps[name]` | — | 评估器实际使用的 `gt_boundary`、`pred_boundary`、`width_pixels` |
 | `create_prediction_figure()` | 显式指定 `map_kind="labels"` 或 `"boundaries"` 的数组 | 纯绘图，既不提取边界，也不计算指标 |
 
-预测是与 GT 同尺寸的完整类别图，不是二值轮廓、RGB 或已提取的边界带。每个像素一个类别，编号为 0..C-1；预测中不输出 -1 或 255。生成后直接走正式模型使用的 `update(prediction, target)`，两侧分别逐类调用官方 `mask_to_boundary()`。
+模拟图与 GT 同尺寸。内存中调用 `update(prediction, target, simulation=True)`，先校验两侧 ignore 掩码完全一致，再分别逐类调用官方 `mask_to_boundary()`。真实模型调用 `update(prediction, target)`，仍须在全图输出有效类别。
 
 ### 模拟规则
 
-默认 `target_class_id=None`、`wrong_class_id=None`，由 `select_simulation_classes()` 按当前帧自动选类。目标选非填充类别中区域最大的一个；错类优先选本帧未出现、且不是填充类别的有效类。VOC 的 `fill_class_id=0` 表示背景。GT ignore 仅在**生成参考预测时**被填成背景；原 GT 和当前评价规则都不修改。平移空位、形变采样越界和漏检区域也使用同一填充类别。其他数据集需要显式确定填充值，ScanNet 的类别 0 是 wall。
+默认选本帧面积最大的非背景类作为目标，错类优先选本帧未出现的非背景类。平移或形变从图外、ignore 采样到有效区域时，以及模拟漏检时，都需要在有效区域给出一个类别。含背景协议默认填背景。无背景协议默认填本帧除目标外编号最小的类别，只有单一前景类时改用错类。这样漏检在有效区域中仍会产生误差，可能增加预测中出现的类别。可用 `--fill-class-id` 指定填充类别，case 3、4 要求它与目标不同。所有场景最后都恢复原 GT 的 ignore 位置。
 
 | 场景 | 现在修改什么 | 看什么 |
 | --- | --- | --- |
-| `reference_prediction` | 复制已知 GT 类别，ignore 填为指定类别 | 合法的参考预测；ignore 处产生新边界，得分不一定是 1 |
+| `reference_prediction` | 原样复制映射后 GT | 有可评价支持的指标应为 1 |
 | `small_shift` / `large_shift` | 整张类别区域图平移 3px / 12px | 区域错位后，两侧的评价边界带如何重叠 |
-| `partial_missing` | 从左侧将 50% 所选目标的**区域像素**改为背景 | 新切口会产生新轮廓；目标 Boundary IoU 不等于剩余区域比例 |
-| `target_missing` | 整块所选目标区域改为背景 | 目标得 0，背景边界也重新计算 |
+| `partial_missing` | 从左侧将 50% 所选目标的区域像素改为填充类 | 新切口会产生新轮廓 |
+| `target_missing` | 整块所选目标区域改为填充类 | 目标得 0，填充类边界也重新计算 |
 | `wrong_class` | 整块所选目标区域改成自动选择的错误类别 | 目标漏检、错类误检，以及背景边界的变化 |
-| `all_fill_class` | 所有像素改为指定填充类别 | VOC 中就是全背景预测，仍有图像外沿边界，不是空边界 |
+| `all_fill_class` | 所有有效像素改为填充类 | 观察有效区的边界 |
 | `random_perturbation` | 对完整类别区域施加平滑随机形变 | 每类区域变化后，再用同一带宽提取边界 |
 
 旧场景 `perfect` 改名为 `reference_prediction`，`empty_prediction` 改名为 `all_fill_class`。若某帧只有背景与一个目标类别，则 `target_missing` 和 `all_fill_class` 结果相同是正常现象。旧的直接删边界所得到的 0.75、0.5 等分数不再作为本流程的预期值。需要纯 GT 自评时，仍可使用正式入口的 `--gt-as-prediction`。
@@ -356,7 +375,7 @@ python -B calculate/third_party_process/tests/simulate_boundary_predictions.py
 cases = generate_prediction_cases(
     gt, len(config["classes"]),      # 注意：传完整 GT 标签，不传 gt_boundary。
     ignore_index=config["ignore_index"],
-    fill_class_id=0,                 # VOC 模拟预测填背景；并非修改 GT 的 ignore。
+    background_id=0,                 # VOC21 和 PC-60。无背景协议用 None。
     perturbation_factor=6.0,         # 最大采样位移，单位 px；0 不形变参考预测。
     smooth_sigma=12.0,               # 大则起伏平缓，小则波动密集。
     random_seed=42,                  # 固定种子，比较不同幅度。
@@ -364,9 +383,9 @@ cases = generate_prediction_cases(
 results, boundary_maps = evaluate_prediction_cases(gt, cases, config)
 ```
 
-扰动数值以你当前修改的脚本为准；两个示例 `main()` 显式传入的值优先于函数默认值。调试时改实际入口使用的变量，终端会打印实际幅度和尺度。随机过程仍为“二维噪声 → 高斯平滑 → 缩放 → 最近邻反向采样”，现在采样的是**完整区域标签**。因子为 0 时等于参考预测，不等于含 ignore 的原始 GT；得分不保证随因子严格单调。
+随机过程为“二维噪声 → 高斯平滑 → 缩放 → 最近邻反向采样”。因子为 0 时等于映射后 GT，得分不保证随因子严格单调。
 
-断点顺序：`prepare_prediction_labels()` 看 ignore 填充 → `generate_prediction_cases()` 看区域变化 → `evaluate_prediction_cases()` → `BoundaryIoUEvaluator.update()` → 官方 `mask_to_boundary()` → `compute_binary_boundary_statistics()` → `result()`。模拟器和绘图器不再负责提取评价边界，提取代码统一复用正式评估模块。
+断点顺序为 `prepare_prediction_labels()` 查看原始 ignore 掩码 → `generate_prediction_cases()` 看区域变化 → `evaluate_prediction_cases()` → `BoundaryIoUEvaluator.update()` → 官方 `mask_to_boundary()` → `compute_binary_boundary_statistics()` → `result()`。
 
 每个场景单独建累计器，同一模型的多张图才共用累计器。终端打印交集、并集和得分；Matplotlib 分别显示区域预测、实际评价边界带、指标柱状图，不保存图片、数组或结果文件。未出现且无预测的类别为 `None/null`，不参与均值；错类误检仍会计入。
 
@@ -380,14 +399,14 @@ results, boundary_maps = evaluate_prediction_cases(gt, cases, config)
 ```python
 config, row, rgb, gt = load_first_voc_sample(index=1)
 # 自动选类：可替换 index 到其他帧，不再依赖某个固定类别。
-cases = generate_prediction_cases(gt, len(config["classes"]),
+cases = generate_prediction_cases(gt, len(config["classes"]), background_id=0,
                                   ignore_index=config["ignore_index"],
                                   target_class_id=None, wrong_class_id=None)
 # 如果要分别观察本帧的每个目标类别，可遍历实际类别，单独调用生成器和评估器。
 for class_id in np.unique(gt):
     if class_id in (config["ignore_index"], 0):
         continue
-    per_class_cases = generate_prediction_cases(gt, len(config["classes"]),
+    per_class_cases = generate_prediction_cases(gt, len(config["classes"]), background_id=0,
                                                target_class_id=int(class_id))
 ```
 

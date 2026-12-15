@@ -36,6 +36,17 @@ python calculate/eval.py \
   --config calculate/configs/pcontext59.json \
   --pred-dir /你的模型预测目录 \
   --limit 5 --metrics all
+
+# 例如使用其他模型的预测结果来进行指标评估（以DINOde在VOC21和PContext60基准下的全量预测结果为例）
+python calculate/eval.py \
+  --config calculate/configs/voc2012.json \
+  --pred-dir /home/lei/projects/projDINOde/DINOde/data/preds/dinode_voc21_th023 \
+  --metrics all
+
+python calculate/eval.py \
+  --config calculate/configs/pcontext60.json \
+  --pred-dir /home/lei/projects/projDINOde/DINOde/data/preds/context60_framework_th008 \
+  --metrics all
 ```
 
 结果保存在终端提示的 `calculate/runs/<本次运行>/`：`config.json` 记录词表、映射和样本范围，`per_class.csv` 查看逐类 IoU/BoundaryIoU/BF，`metrics.json` 查看完整计数与汇总。数据层映射只改变 GT 编号，不改变像素位置或区域形状；指标比较的是相同语义类别的 GT 与预测区域。

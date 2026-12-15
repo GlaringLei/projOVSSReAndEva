@@ -36,7 +36,7 @@ def evaluate_prediction_cases(gt_labels, cases, config, *, iou_backend="official
             iou_backend=iou_backend)
         # 推荐断点：输入是完整区域编号。两侧逐类转 0/1 掩码、调用官方提取，
         # 再 update_boundaries() 计数；此处不把已提取的边界图当作类别标签。
-        boundary_maps[name] = evaluator.update(prediction_labels, gt_labels)
+        boundary_maps[name] = evaluator.update(prediction_labels, gt_labels, simulation=True)
         result = evaluator.result()
         results[name] = result
         mean = result["summary"]["mBoundaryIoU"]
@@ -104,7 +104,7 @@ def main():
     config, row, _, gt = load_first_voc_sample(index=0)
     print(f"\n样本={row['id']}；以下均为模拟预测区域，不是模型成绩。")
     target_id, wrong_id = select_simulation_classes(
-        gt, len(config["classes"]), ignore_index=config["ignore_index"], fill_class_id=0)
+        gt, len(config["classes"]), ignore_index=config["ignore_index"], background_id=0)
     if target_id is None:
         print("当前帧无非填充目标（仅背景或全 ignore），目标漏检和错类场景保持参考预测。")
     else:
@@ -119,7 +119,7 @@ def main():
                                       small_shift=3, large_shift=12, missing_fraction=0.5,
                                       perturbation_factor=perturbation_factor,
                                       smooth_sigma=smooth_sigma, random_seed=random_seed,
-                                      ignore_index=config["ignore_index"], fill_class_id=0)
+                                      ignore_index=config["ignore_index"], background_id=0)
     print(f"random_perturbation：最大位移{perturbation_factor}px，"
           f"平滑尺度{smooth_sigma}px，随机种子{random_seed}。")
     # 第 3 步：评估器统一从区域提边界。下面画的就是它实际计分所用的数组。
@@ -130,8 +130,7 @@ def main():
     verify_boundary_masks(gt, gt_boundary, config)  # 独立核对，不替换评估器输出。
     prediction_boundaries = {name: maps["pred_boundary"] for name, maps in boundary_maps.items()}
     print("\n未出现且无预测边界的类别为 N/A，不参与均值；wrong_class 将目标区域改为所选错类。")
-    print("reference_prediction 已将 GT ignore 填为背景，其边界得分不保证为1。")
-    print("漏检改变完整区域，背景边界也重新提取；all_fill_class 是整图预测背景，仍有图像外沿边界。")
+    print("所有模拟图保留 GT ignore，all_fill_class 将有效区域预测为背景。")
     # 第 4 步：使用 Matplotlib 的当前后端显示，不强制指定桌面后端，不保存图片。
     import matplotlib.pyplot as plt
     create_prediction_figure(gt, cases, config["classes"], row["id"], results=results,

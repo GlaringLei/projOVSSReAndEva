@@ -15,7 +15,8 @@ import sys
 import time
 
 
-from calculate.data import PROJECT, load_config, load_index, project_path, read_gt, read_prediction, sha256
+from calculate.data import (PROJECT, is_masked_simulation, load_config, load_index, project_path,
+                            read_gt, read_prediction, read_simulation_prediction, sha256)
 
 
 def parse_arguments(argv=None, *, metric_choices=("all", "miou", "boundary", "bf"), default_metric="all"):
@@ -81,6 +82,9 @@ def run_evaluation(args, evaluator_factory, source_snapshot=None, boundary_sourc
     # 3. 创建本次专用结果目录，名称包含数据集、自评/模型评价类型和 UTC 时间。
     # exist_ok=False 会拒绝覆盖已有运行，保留旧实验的配置和成绩。
     mode = "gt-self-check" if args.gt_as_prediction else "model-evaluation"
+    simulation = is_masked_simulation(args.pred_dir, config)
+    if simulation:
+        mode = "simulation"
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S_%fZ")
     output = args.output or PROJECT / "calculate/runs" / f"{config['dataset']}_{mode}_{stamp}"
 
@@ -89,7 +93,7 @@ def run_evaluation(args, evaluator_factory, source_snapshot=None, boundary_sourc
     protocol = config["protocol"]
     if protocol["version"] != "ovss-semantic-v1":
         raise ValueError("unsupported metric protocol version")
-    evaluator = evaluator_factory(config)
+    evaluator = evaluator_factory(config, simulation=True) if simulation else evaluator_factory(config)
 
     # 5. 保存“运行时设置快照”。后续即使改了 configs/ 中的文件，仍能查到
     # 本次使用的配置、子集、预测目录、命令、依赖版本以及索引/代码校验值。
@@ -132,8 +136,12 @@ def run_evaluation(args, evaluator_factory, source_snapshot=None, boundary_sourc
                 # GT 先转为内部类别编号；预测也必须使用同一套编号。
                 # update 只累计本图对全数据集的贡献，不在这里平均各图分数。
                 gt = read_gt(config, row)
-                pred = gt.copy() if args.gt_as_prediction else read_prediction(
-                    args.pred_dir, row, gt.shape, args.resize_prediction)
+                if args.gt_as_prediction:
+                    pred = gt.copy()
+                elif simulation:
+                    pred = read_simulation_prediction(args.pred_dir, row, gt, config)
+                else:
+                    pred = read_prediction(args.pred_dir, row, gt.shape, args.resize_prediction)
                 evaluator.update(pred, gt)
             except Exception as exc:
                 # 记录出错样本后继续抛出异常，保留 traceback 供调试。

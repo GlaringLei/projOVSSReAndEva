@@ -55,8 +55,8 @@ import numpy as np
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
-from calculate.data import (load_config, load_index, map_gt_labels, project_path,
-                            read_gt, read_label, read_prediction, sha256)
+from calculate.data import (is_masked_simulation, load_config, load_index, map_gt_labels, project_path,
+                            read_gt, read_label, read_prediction, read_simulation_prediction, sha256)
 from calculate.third_party_process.scripts.boundary_iou import BoundaryIoUEvaluator
 from calculate.third_party_process.scripts.label_boundary import OFFICIAL_SOURCE
 from calculate.third_party_process.scripts.official_boundary_iou import OFFICIAL_IOU_SOURCE
@@ -112,7 +112,7 @@ def select_samples(config, args):
     return rows, total
 
 
-def read_label_pair(config, row, args):
+def read_label_pair(config, row, args, *, simulation=False):
     """返回内部编号的 (GT, prediction)，保持原始文件不变。
 
     GT 复用原始编号映射；预测已经是内部编号，不做第二次映射。
@@ -126,6 +126,8 @@ def read_label_pair(config, row, args):
         prediction = gt.copy()
     elif args.pred:
         prediction = read_label(args.pred)
+    elif simulation:
+        prediction = read_simulation_prediction(args.pred_dir, row, gt, config)
     else:
         prediction = read_prediction(args.pred_dir, row, gt.shape)
     return gt, prediction
@@ -170,6 +172,9 @@ def main():
                                     ignore_index=config["ignore_index"], mean_class_ids=mean_ids,
                                     iou_backend=args.iou_backend)
     mode = "gt-self-check" if args.gt_as_prediction else "prediction-evaluation"
+    simulation = is_masked_simulation(args.pred_dir, config)
+    if simulation:
+        mode = "simulation"
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S_%fZ")
     output = args.output or PROJECT_ROOT / "calculate/runs" / f"boundary_v2_{mode}_{stamp}"
     # 先准备来源记录；依赖/配置缺失时不留下一个看似有效的实验目录。
@@ -201,8 +206,9 @@ def main():
         report(f"{mode}: {len(rows)}/{total} 张，协议={metadata['protocol']}，适配接口=V2，IoU={args.iou_backend}")
         try:
             for number, row in enumerate(rows, 1):
-                gt, prediction = read_label_pair(config, row, args)
-                maps = evaluator.update(prediction, gt, gt_as_prediction=args.gt_as_prediction)
+                gt, prediction = read_label_pair(config, row, args, simulation=simulation)
+                maps = evaluator.update(prediction, gt, gt_as_prediction=args.gt_as_prediction,
+                                        simulation=simulation)
                 # 编号文件名不会与样本 ID 中的斜杠混淆；日志保留编号和样本对应关系。
                 if args.save_boundaries:
                     for key in ("gt_boundary", "pred_boundary"):

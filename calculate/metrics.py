@@ -171,7 +171,7 @@ class MetricEvaluator:
     """
     def __init__(self, classes, ignore_index=255, boundary_ratio=0.02,
                  bf_tolerances=(2, 5), with_boundary=True, iou_backend="official",
-                 gt_as_prediction=False, with_region=True, with_bf=None):
+                 gt_as_prediction=False, with_region=True, with_bf=None, simulation=False):
         if iou_backend not in ("official", "compare", "legacy"):
             raise ValueError("unsupported IoU backend")
         self.classes = list(classes)
@@ -181,6 +181,7 @@ class MetricEvaluator:
         if not (with_region or with_boundary or self.with_bf):
             raise ValueError("at least one metric must be enabled")
         self.gt_as_prediction = gt_as_prediction
+        self.simulation = simulation
         self.boundary = None
         if with_boundary:
             from calculate.third_party_process.scripts.boundary_iou import BoundaryIoUEvaluator
@@ -199,7 +200,8 @@ class MetricEvaluator:
         # 原样传递标签：V2 不裁剪 GT ignore 上的预测，不删除 ignore 邻域。
         # 自评模式必须显式传入，不能根据 pred == gt 自动猜测。
         if self.boundary is not None:
-            self.boundary.update(prediction, target, gt_as_prediction=self.gt_as_prediction)
+            self.boundary.update(prediction, target, gt_as_prediction=self.gt_as_prediction,
+                                 simulation=self.simulation)
         if self.region is not None:
             self.region.update(prediction, target)
         if self.legacy is not None:

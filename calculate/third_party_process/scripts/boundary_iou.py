@@ -94,27 +94,29 @@ class BoundaryIoUEvaluator:
         self.max_single_image_iou_difference = 0.0
         self.images = 0
 
-    def update(self, prediction, target, *, gt_as_prediction=False):
+    def update(self, prediction, target, *, gt_as_prediction=False, simulation=False):
         """累计一张图，返回边界图与带宽，便于断点观察或可选保存。
 
         prediction/target 为相同尺寸的内部类别标签，不是 logits 或 RGB。
-        自评模式只允许 prediction 与 target 完全一致，此时可以保留 GT 的
-        ignore；普通预测即使在 GT ignore 位置也必须给出有效类别。
+        自评要求整图一致，模拟图仅允许与 GT 完全相同的 ignore 掩码。
+        普通预测即使在 GT ignore 位置也必须给出有效类别。
         """
         gt = validate_dense_labels(target, self.num_classes, ignore_index=self.ignore_index,
                                    name="GT")
-        pred = validate_dense_labels(prediction, self.num_classes,
-                                     ignore_index=self.ignore_index if gt_as_prediction else None,
+        pred_ignore = self.ignore_index if gt_as_prediction or simulation else None
+        pred = validate_dense_labels(prediction, self.num_classes, ignore_index=pred_ignore,
                                      name="prediction")
         if pred.shape != gt.shape:
             raise ValueError(f"标签尺寸不一致：GT={gt.shape}, prediction={pred.shape}")
         if gt_as_prediction and not np.array_equal(pred, gt):
             raise ValueError("GT 自评要求预测与 GT 完全相同")
+        if simulation and not np.array_equal(pred == self.ignore_index, gt == self.ignore_index):
+            raise ValueError("模拟预测与 GT 的 ignore 位置不一致")
         gt_boundary, width = label_to_boundary_map(
             gt, self.num_classes, self.boundary_ratio, ignore_index=self.ignore_index)
         pred_boundary, _ = label_to_boundary_map(
             pred, self.num_classes, self.boundary_ratio,
-            ignore_index=self.ignore_index if gt_as_prediction else None)
+            ignore_index=pred_ignore)
         self.update_boundaries(pred_boundary, gt_boundary)
         return {"gt_boundary": gt_boundary, "pred_boundary": pred_boundary,
                 "width_pixels": width}

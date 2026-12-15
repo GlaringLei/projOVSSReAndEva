@@ -37,7 +37,7 @@ def main(argv=None):
 
     # 嵌套 def 定义一个“评估器工厂”：
     # 此刻只创建函数对象，不执行函数体；run_evaluation 读完配置后才调用它。
-    def create_evaluator(config):
+    def create_evaluator(config, *, simulation=False):
         # config 是从 JSON 读取的字典；[] 按键取值，键不存在会抛出 KeyError。
         # protocol 本身也是字典，保存边界带宽比例、BF 匹配容差等评价规则。
         protocol = config["protocol"]
@@ -50,7 +50,7 @@ def main(argv=None):
         return MetricEvaluator(config["classes"], config["ignore_index"],
                                protocol["boundary_ratio"], protocol["bf_tolerances"],
                                with_boundary=with_boundary, iou_backend=args.iou_backend,
-                               gt_as_prediction=args.gt_as_prediction,
+                               gt_as_prediction=args.gt_as_prediction, simulation=simulation,
                                with_region=with_region, with_bf=with_bf)
 
     def boundary_source_snapshot():

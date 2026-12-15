@@ -5,7 +5,7 @@
 不带参数：保留原单帧 VOC 可视化。命令行：--dataset 选数据集，--index /
 --sample-id / --limit / --all 选范围，--case-id 选场景，--output 才保存预测。
 保存内容为索引指定路径的单通道类别 PNG 和 simulation.json 运行说明；
-预测全为内部有效编号，可直接作为 eval_boundary.py 的 --pred-dir。
+模拟图固定保留 GT ignore 掩码，导出目录可直接作为 eval.py 或 eval_boundary.py 的 --pred-dir。
 """
 import argparse
 from datetime import datetime, timezone
@@ -24,7 +24,8 @@ if str(PROJECT_ROOT) not in sys.path:
 from calculate.third_party_process.scripts.label_boundary import (
     validate_dense_labels)
 from calculate.third_party_process.tests.debug_voc_boundary_masks import load_first_voc_sample
-from calculate.data import load_config, load_index, project_path, read_gt, sha256
+from calculate.data import (SIMULATION_FORMAT, load_config, load_index, project_path,
+                            read_gt, sha256, simulation_png_ignore)
 
 # ID 固定，不随当前帧实际类别变化。每次 CLI 只生成一种场景，避免混合模型结果。
 CASE_NAMES = (
@@ -33,8 +34,11 @@ CASE_NAMES = (
 )
 DATASET_CONFIGS = {
     "voc2012": "calculate/configs/voc2012.json",
+    "voc2012voc20": "calculate/configs/voc2012-VOC20.json",
+    "voc20": "calculate/configs/voc2012-VOC20.json",
     "scannet25k": "calculate/configs/scannet25k.json",
     "pcontext59": "calculate/configs/pcontext59.json",
+    "pcontext60": "calculate/configs/pcontext60.json",
 }
 
 
@@ -45,50 +49,45 @@ def validate_class_id(class_id, num_classes, name):
         raise ValueError(f"{name} 必须是 0..{num_classes - 1} 中的整数类别编号")
 
 
-def prepare_prediction_labels(gt_labels, num_classes, *, ignore_index=255, fill_class_id=0):
-    """构造合法的参考预测：保留已知 GT 类别，将 ignore 显式填成指定类别。
-
-    返回 int32 新数组，不修改 GT。VOC 默认填背景 0；这只是模拟输入的约定，
-    不改写 GT，不改变评价器的 ignore 协议，也不保证参考预测边界得分为 1。
-    ScanNet 的 0 是 wall，如用于该数据集，应明确选择所需填充类别。
-    """
+def prepare_prediction_labels(gt_labels, num_classes, *, ignore_index=-1):
+    """参考图完整复制框架映射后的 GT，包括原位置的 ignore。"""
     gt = validate_dense_labels(gt_labels, num_classes, ignore_index=ignore_index, name="GT labels")
-    validate_class_id(fill_class_id, num_classes, "fill_class_id")
-    prediction = gt.astype(np.int32, copy=True)
-    prediction[gt == ignore_index] = fill_class_id
-    return prediction
+    return gt.astype(np.int32, copy=True)
 
 
-def select_simulation_classes(gt_labels, num_classes, *, ignore_index=255, fill_class_id=0,
+def select_simulation_classes(gt_labels, num_classes, *, ignore_index=-1, background_id=None,
                               target_class_id=None, wrong_class_id=None):
     """按当前帧选择 (目标类别, 错分类别)，不依赖固定的飞机或 bird 编号。
 
-    自动目标：已知 GT 中、非填充类别的最大区域；同面积取较小编号。
-    自动错类：优先选当前帧没有出现、且不是填充类别的有效类，否则选其他类。
+    自动目标选最大非背景类，同面积取较小编号。无背景协议允许选中类别 0。
+    自动错类优先选当前帧没有出现的非背景类。
     仅背景/全 ignore 时返回 (None, None)，目标相关场景保持参考预测。
     手动指定目标仍需在本帧存在；出错时列出实际存在的类别，避免悄悄换目标。
     """
     gt = validate_dense_labels(gt_labels, num_classes, ignore_index=ignore_index, name="GT labels")
-    validate_class_id(fill_class_id, num_classes, "fill_class_id")
+    if background_id is not None:
+        validate_class_id(background_id, num_classes, "background_id")
     present, counts = np.unique(gt[gt != ignore_index], return_counts=True)
     if wrong_class_id is not None:
         validate_class_id(wrong_class_id, num_classes, "wrong_class_id")
     if target_class_id is None:
-        eligible = present != fill_class_id
+        eligible = present != background_id
         if not eligible.any():
             return None, None
         target_class_id = int(present[eligible][np.argmax(counts[eligible])])
     else:
         validate_class_id(target_class_id, num_classes, "target_class_id")
-        if target_class_id == fill_class_id:
-            raise ValueError("目标类别不能与填充类别相同，否则漏检操作不会改变区域")
+        if target_class_id == background_id:
+            raise ValueError("目标类别不能是背景")
         if target_class_id not in present:
             raise ValueError(f"本帧没有指定目标 {target_class_id}；实际 GT 类别为 {present.tolist()}。"
                              "设置 target_class_id=None 可自动选择。")
     if wrong_class_id is None:
         others = [c for c in range(num_classes) if c != target_class_id]
-        preferred = [c for c in others if c != fill_class_id and c not in present]
-        preferred = preferred or [c for c in others if c != fill_class_id] or others
+        preferred = [c for c in others if c != background_id and c not in present]
+        preferred = preferred or [c for c in others if c != background_id] or others
+        if not preferred:
+            return int(target_class_id), None
         wrong_class_id = preferred[0]
     if wrong_class_id == target_class_id:
         raise ValueError("错误类别必须与目标类别不同")
@@ -164,13 +163,13 @@ def generate_prediction_cases(gt_labels, num_classes, *, target_class_id=None,
                               wrong_class_id=None, small_shift=3, large_shift=12,
                               missing_fraction=0.5, perturbation_factor=6.0,
                               smooth_sigma=1.0, random_seed=42,
-                              ignore_index=255, fill_class_id=0, case_ids=None):
+                              ignore_index=-1, background_id=None, fill_class_id=None, case_ids=None):
     """返回 {场景名称: 完整预测类别图}；各数组独立，GT 不变。
 
     默认按当前帧自动选择目标和错类，可显式指定。missing_fraction 按目标
     区域像素数计算，从左侧替换；无目标时相关场景不改变参考预测。
-    输入是完整类别标签，不是 -1/类别 ID 的边界图。输出只含 0..C-1，
-    GT ignore、平移空位和漏检区域统一使用显式 fill_class_id（VOC 默认背景 0）。
+    所有场景保持原 GT 的 ignore 位置。有效区内的空位和漏检必须给出有效类别。
+    默认优先用背景；无背景时用本帧另一类，单类图退回错类。
     random_perturbation 使用 perturbation_factor 控制随机形变幅度（像素），
     smooth_sigma 控制波动尺度；random_seed 控制复现，同一 seed 得到同一波形。
     case_ids=None 保留原来的全部 8 种场景；传 [7] 等只计算指定场景，便于全量导出。
@@ -180,26 +179,37 @@ def generate_prediction_cases(gt_labels, num_classes, *, target_class_id=None,
                            or not isinstance(c, (int, np.integer))
                            or c not in range(len(CASE_NAMES)) for c in selected):
         raise ValueError("case_ids 必须是非空的 0..7 整数集合")
-    reference = prepare_prediction_labels(gt_labels, num_classes, ignore_index=ignore_index,
-                                          fill_class_id=fill_class_id)
+    reference = prepare_prediction_labels(gt_labels, num_classes, ignore_index=ignore_index)
+    ignored = reference == ignore_index
     target_class_id, wrong_class_id = select_simulation_classes(
-        gt_labels, num_classes, ignore_index=ignore_index, fill_class_id=fill_class_id,
+        reference, num_classes, ignore_index=ignore_index, background_id=background_id,
         target_class_id=target_class_id, wrong_class_id=wrong_class_id)
+    if fill_class_id is None:
+        fill_class_id = background_id
+        if fill_class_id is None:
+            others = np.unique(reference[~ignored & (reference != target_class_id)])
+            fill_class_id = int(others[0]) if others.size else wrong_class_id
+    if fill_class_id is None:  # 全 ignore 或单类别词表，没有可替换的其他类别。
+        return {name: reference.copy() for i, name in enumerate(CASE_NAMES) if i in selected}
+    validate_class_id(fill_class_id, num_classes, "fill_class_id")
+    if selected.intersection((3, 4)) and target_class_id == fill_class_id:
+        raise ValueError("漏检填充类别不能与目标类别相同")
     if not np.isfinite(missing_fraction) or not 0 <= missing_fraction <= 1:
         raise ValueError("missing_fraction 必须在 0..1 之间")
     target = (reference == target_class_id) if target_class_id is not None else np.zeros(reference.shape, dtype=bool)
 
-    # 1. 参考预测不是 GT 自评：ignore 已填成合法预测类别，所以不再命名 perfect。
-    # 2–3. 平移完整区域；新区域的各类别边界均由评估器重新提取。
+    # 几何变换从 ignore 采样到有效区时模拟漏检，不能将 ignore 移入有效区。
+    dense = reference.copy()
+    dense[ignored] = fill_class_id
     cases = {}
     if 0 in selected:
         cases[CASE_NAMES[0]] = reference.copy()
     if 1 in selected:
-        cases[CASE_NAMES[1]] = shift_label_map(reference, num_classes, dx=small_shift, fill_class_id=fill_class_id)
+        cases[CASE_NAMES[1]] = shift_label_map(dense, num_classes, dx=small_shift, fill_class_id=fill_class_id)
     if 2 in selected:
-        cases[CASE_NAMES[2]] = shift_label_map(reference, num_classes, dx=large_shift, fill_class_id=fill_class_id)
+        cases[CASE_NAMES[2]] = shift_label_map(dense, num_classes, dx=large_shift, fill_class_id=fill_class_id)
 
-    # 4. 将指定比例的目标区域改成背景。新切口也会产生真实的预测边界。
+    # 4. 将指定比例的目标区域改成填充类别。
     if 3 in selected:
         partial = reference.copy()
         coordinates = np.argwhere(target)  # 每行是 [y, x]。
@@ -222,23 +232,25 @@ def generate_prediction_cases(gt_labels, num_classes, *, target_class_id=None,
             wrong[target] = wrong_class_id
         cases[CASE_NAMES[5]] = wrong
 
-    # 7. 所有区域预测为填充类别（VOC 为背景），仍会由官方函数产生图像外沿边界。
+    # 7. 全部有效区域预测为填充类别。
     if 6 in selected:
         cases[CASE_NAMES[6]] = np.full(reference.shape, fill_class_id, dtype=np.int32)
 
     # 8. 随机形变的是完整区域；不直接拉伸已生成的评价边界带。
     if 7 in selected:
         cases[CASE_NAMES[7]] = perturb_label_map(
-            reference, num_classes, perturbation_factor, smooth_sigma=smooth_sigma,
+            dense, num_classes, perturbation_factor, smooth_sigma=smooth_sigma,
             random_seed=random_seed, fill_class_id=fill_class_id)
+    for prediction in cases.values():
+        prediction[ignored] = ignore_index
     return cases
 
 
 def create_prediction_figure(gt_map, cases, class_names, sample_id, *, results=None,
-                             map_kind="labels", ignore_index=255):
+                             map_kind="labels", ignore_index=-1):
     """纯展示函数：显示输入区域图或已提取的边界图，不转换数据、不提边界、不算分。
 
-    map_kind='labels'：区域类别图，GT ignore 显示灰色。
+    map_kind='labels'：区域类别图，两侧 ignore 均显示灰色。
     map_kind='boundaries'：评价边界图，-1 显示黑色。两种输入必须明确区分。
     """
     import matplotlib.pyplot as plt
@@ -252,7 +264,7 @@ def create_prediction_figure(gt_map, cases, class_names, sample_id, *, results=N
     palette = np.array([[0.0, 0.75, 1.0], [1.0, 0.35, 0.05], [0.3, 0.85, 0.25],
                         [0.8, 0.25, 0.9], [1.0, 0.85, 0.0]])
     colors = {c: palette[i % len(palette)] for i, c in enumerate(class_ids)}
-    columns = 3 if len(maps) == 9 else 4
+    columns = 3 if len(maps) == 9 else min(4, len(maps))
     rows = (len(maps) + columns - 1) // columns
     figure, axes = plt.subplots(rows, columns, figsize=(4 * columns, 3.7 * rows), squeeze=False)
     for axis, (name, array) in zip(axes.flat, maps):
@@ -271,12 +283,15 @@ def create_prediction_figure(gt_map, cases, class_names, sample_id, *, results=N
         axis.set_axis_off()
     legend = [Patch(facecolor=colors[c], label=f"{c}: {class_names[c]}") for c in class_ids]
     legend.append(Patch(facecolor="0.55" if map_kind == "labels" else "black",
-                        label=f"{ignore_index}: GT ignore" if map_kind == "labels" else "-1: no boundary"))
-    figure.legend(handles=legend, loc="lower center", ncol=len(legend))
+                        label=f"{ignore_index}: ignore" if map_kind == "labels" else "-1: no boundary"))
+    legend_columns = min(len(legend), 2 * columns)
+    figure.legend(handles=legend, loc="lower center", ncol=legend_columns)
+    legend_rows = (len(legend) + legend_columns - 1) // legend_columns
     figure.suptitle(f"{sample_id} | {'region labels' if map_kind == 'labels' else 'evaluation boundary bands'}"
                    " | synthetic predictions")
     # 两行标题含指标值；明确留出行间距，防止第二行标题被上一行图像盖住。
-    figure.subplots_adjust(left=0.02, right=0.98, bottom=0.09, top=0.88,
+    figure.set_figheight(3.7 * rows + 0.3 * (legend_rows - 1))
+    figure.subplots_adjust(left=0.02, right=0.98, bottom=0.3 * legend_rows / figure.get_figheight(), top=0.88,
                            wspace=0.06, hspace=0.45)
     return figure
 
@@ -285,7 +300,7 @@ def preview_default_sample():
     """无参数运行时保留原来的 VOC 首帧、8 场景和交互可视化。"""
     config, row, _, gt = load_first_voc_sample(index=0)
     target_id, wrong_id = select_simulation_classes(
-        gt, len(config["classes"]), ignore_index=config["ignore_index"], fill_class_id=0)
+        gt, len(config["classes"]), ignore_index=config["ignore_index"], background_id=0)
     if target_id is None:
         print("当前帧无非填充目标（仅背景或全 ignore），漏检和错类场景保持参考预测。")
     else:
@@ -298,9 +313,9 @@ def preview_default_sample():
                                       small_shift=3, large_shift=12, missing_fraction=0.5,
                                       perturbation_factor=perturbation_factor,
                                       smooth_sigma=smooth_sigma, random_seed=random_seed,
-                                      ignore_index=config["ignore_index"], fill_class_id=0)
+                                      ignore_index=config["ignore_index"], background_id=0)
     print(f"样本={row['id']}，已在内存生成 {len(cases)} 种完整类别预测。")
-    print("GT ignore 填充为背景0；partial_missing 将一半所选目标区域改为背景；本脚本不提取边界。")
+    print("保留 GT ignore；partial_missing 将一半所选目标区域改为背景。")
     print(f"random_perturbation：最大位移{perturbation_factor}px，"
           f"平滑尺度{smooth_sigma}px，种子{random_seed}。")
     preview_prediction(gt, cases, config, row["id"], show=True)
@@ -359,7 +374,7 @@ def parse_arguments(argv=None):
     parser.add_argument("--output", help="新预测目录；相对路径以项目根目录为基准；不允许覆盖")
     parser.add_argument("--show", action="store_true", help="保存单帧预览并弹窗；等待窗口关闭，无 GUI 时仅保存")
     parser.add_argument("--save-preview", help="保存单帧彩色预览 PNG；单独使用时不弹窗，不覆盖已有文件")
-    parser.add_argument("--fill-class-id", type=int, default=0, help="内部填充编号，默认 0：VOC 背景 / ScanNet wall")
+    parser.add_argument("--fill-class-id", type=int, help="有效区的漏检和空位填充类，默认用背景或其他类，始终保留 GT ignore")
     parser.add_argument("--target-class-id", type=int, help="默认每帧自动选目标；手动指定的类别必须在该帧存在")
     parser.add_argument("--wrong-class-id", type=int, help="默认自动选错类，使用内部编号")
     parser.add_argument("--small-shift", type=int, default=3)
@@ -412,16 +427,17 @@ def prediction_output_path(output, row):
     return target
 
 
-def save_prediction_labels(path, prediction, num_classes, expected_shape):
-    """写入无损单通道类别 PNG；先检查编号和尺寸，避免 uint8 截断或写成彩图。"""
-    labels = validate_dense_labels(prediction, num_classes, name="prediction")
+def save_prediction_labels(path, prediction, num_classes, expected_shape, *, ignore_index=-1):
+    """模拟图在内存中使用配置的 ignore，写入 PNG 时使用保留编号。"""
+    labels = validate_dense_labels(prediction, num_classes, ignore_index=ignore_index, name="prediction")
     if labels.shape != expected_shape:
         raise ValueError(f"预测尺寸 {labels.shape} 与 GT {expected_shape} 不一致")
-    if num_classes > 256:
-        raise ValueError("当前项目导出使用 uint8 PNG，只支持不超过 256 个内部类别")
+    sentinel = simulation_png_ignore(num_classes)
+    encoded = np.where(labels == ignore_index, sentinel, labels).astype(
+        np.uint8 if sentinel == 255 else np.uint16)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("xb") as handle:  # 单文件也禁止覆盖。
-        Image.fromarray(labels.astype(np.uint8)).save(handle, format="PNG")
+        Image.fromarray(encoded).save(handle, format="PNG")
 
 
 def run_simulation(args):
@@ -443,12 +459,16 @@ def run_simulation(args):
         if preview_path.exists():
             raise FileExistsError(preview_path)
     num_classes = len(config["classes"])
-    validate_class_id(args.fill_class_id, num_classes, "fill_class_id")
+    classes = config["classes"]
+    background_id = classes.index("background") if "background" in classes else None
+    if args.fill_class_id is not None:
+        validate_class_id(args.fill_class_id, num_classes, "fill_class_id")
     parameters = dict(target_class_id=args.target_class_id, wrong_class_id=args.wrong_class_id,
                       small_shift=args.small_shift, large_shift=args.large_shift,
                       missing_fraction=args.missing_fraction, perturbation_factor=args.perturbation_factor,
                       smooth_sigma=args.smooth_sigma, random_seed=args.random_seed,
-                      ignore_index=config["ignore_index"], fill_class_id=args.fill_class_id)
+                      ignore_index=config["ignore_index"], background_id=background_id,
+                      fill_class_id=args.fill_class_id)
     case_name = CASE_NAMES[args.case_id]
     output = project_path(args.output).resolve() if args.output else None
     # 生成匹配同一范围的评估命令；单序号转成 sample-id，前 N 帧对应 --limit N。
@@ -468,7 +488,8 @@ def run_simulation(args):
     metadata = dict(status="running", dataset=config["dataset"], config=config,
                     case_id=args.case_id, case_name=case_name, parameters=parameters,
                     arguments=vars(args), selected_samples=len(rows), processed_samples=0,
-                    encoding="uint8 single-channel PNG; internal class IDs 0..C-1",
+                    simulation_format=SIMULATION_FORMAT, png_ignore_id=simulation_png_ignore(num_classes),
+                    encoding="single-channel PNG; evaluation IDs 0..C-1 and png_ignore_id at GT ignore",
                     index_sha256=sha256(project_path(config["index"]).read_bytes()),
                     script_sha256=sha256(Path(__file__).read_bytes()),
                     samples=[dict(id=row["id"], prediction=row["prediction"]) for row in rows],
@@ -480,7 +501,8 @@ def run_simulation(args):
                 json.dumps(metadata, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
 
     print(f"{args.dataset}: {len(rows)} 帧，case {args.case_id}={case_name}，"
-          f"填充={args.fill_class_id}:{config['classes'][args.fill_class_id]}")
+          f"背景 ID={background_id}，保留 ignore={config['ignore_index']}，"
+          f"PNG ignore={metadata['png_ignore_id']}")
     try:
         save_metadata()
         for number, row in enumerate(rows, 1):
@@ -488,7 +510,8 @@ def run_simulation(args):
             cases = generate_prediction_cases(gt, num_classes, case_ids=[args.case_id], **parameters)
             prediction = cases[case_name]
             if output:
-                save_prediction_labels(prediction_output_path(output, row), prediction, num_classes, gt.shape)
+                save_prediction_labels(prediction_output_path(output, row), prediction, num_classes,
+                                       gt.shape, ignore_index=config["ignore_index"])
             metadata["processed_samples"] = number
             if number == 1 or number % 100 == 0 or number == len(rows):
                 print(f"{number}/{len(rows)} {row['id']} shape={prediction.shape}")

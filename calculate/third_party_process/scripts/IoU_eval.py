@@ -61,7 +61,8 @@ def evaluate(args):
     # 进到 `run_evaluation`：`evaluator_factory` 就是刚才那个 lambda；
     # 这里才调用这个 lambda，并且把已经加载好、校验过的 `config` 传进去；
     return run_evaluation(
-        args, lambda config: IoUEvaluation(config["classes"], config["ignore_index"], args.iou_backend),
+        args, lambda config, simulation=False: IoUEvaluation(
+            config["classes"], config["ignore_index"], args.iou_backend),
         source_snapshot=lambda: source_snapshot(args.iou_backend))
 
 
