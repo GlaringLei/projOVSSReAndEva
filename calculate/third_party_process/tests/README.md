@@ -52,7 +52,7 @@
 | PC-59 | aeroplane | 0 |
 | ScanNet-25k | wall | 0 |
 
-以下命令可核对 VOC20 的参考预测及 5 张图的全部指标。
+以下命令可核对 VOC20 的参考预测及 5 张图的全部指标。⭐（2026/12/15）
 
 ```bash
 python calculate/third_party_process/tests/simulate_boundary_predictions.py \
