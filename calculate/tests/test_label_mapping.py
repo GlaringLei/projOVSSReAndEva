@@ -7,7 +7,7 @@ import unittest
 import numpy as np
 from PIL import Image
 
-from calculate.data import PROJECT, load_config, map_gt_labels, read_prediction
+from calculate.data import PROJECT, load_config, load_index, map_gt_labels, read_prediction
 from calculate.metrics import MetricEvaluator
 
 
@@ -26,6 +26,43 @@ class LabelMappingTests(unittest.TestCase):
         pc = load_config(PROJECT / "calculate/configs/pcontext59.json")
         self.assertEqual(pc["classes"][20], "bag")
         self.assertEqual(pc["classes"][55], "wall")
+
+    def test_coco_prepared_labels(self):
+        stuff = load_config(PROJECT / "calculate/configs/coco_stuff171.json")
+        objects = load_config(PROJECT / "calculate/configs/coco_object81.json")
+        self.assertEqual(stuff["classes"][0], "person")
+        self.assertEqual(stuff["classes"][79:81], ["toothbrush", "banner"])
+        self.assertEqual(stuff["classes"][-1], "wood")
+        self.assertEqual(objects["classes"], ["background"] + stuff["classes"][:80])
+        for config, count, ignored in [(stuff, 171, [255]), (objects, 81, [])]:
+            with self.subTest(dataset=config["dataset"]):
+                self.assertEqual(config["ignore_index"], -1)
+                self.assertEqual(config["source_ignore_ids"], ignored)
+                ids = list(range(count))
+                gt = map_gt_labels(config, np.array([ids + ignored], dtype=np.uint8))
+                self.assertEqual(gt.dtype, np.int32)
+                np.testing.assert_array_equal(gt, [ids + [-1] * len(ignored)])
+                with self.assertRaisesRegex(ValueError, "unexpected source labels"):
+                    map_gt_labels(config, np.array([[count]], dtype=np.uint8))
+        with self.assertRaisesRegex(ValueError, "unexpected source labels"):
+            map_gt_labels(objects, np.array([[255]], dtype=np.uint8))
+
+    def test_coco_fixed_indices(self):
+        split = PROJECT / "1 preprocess/COCO2017/val2017.txt"
+        ids = split.read_text(encoding="ascii").splitlines()
+        self.assertEqual(len(ids), 5000)
+        self.assertIn("000000025593", ids)  # COCO-Object 纯背景图
+        for name, folder in [("coco_stuff171", "coco_stuff_processed"),
+                             ("coco_object81", "coco_object_processed")]:
+            with self.subTest(dataset=name):
+                config = load_config(PROJECT / f"calculate/configs/{name}.json")
+                rows = load_index(config)
+                self.assertEqual([r["id"] for r in rows], ids)
+                for row in rows:
+                    sid = row["id"]
+                    self.assertEqual(row["image"], f"raw/val2017/{sid}.jpg")
+                    self.assertEqual(row["gt"], f"{folder}/masks/val/{sid}.png")
+                    self.assertEqual(row["prediction"], f"{sid}.png")
 
     def test_large_vocabulary_preserves_255_and_458(self):
         config = dict(classes=[str(i) for i in range(459)], source_label_ids=list(range(1, 460)),

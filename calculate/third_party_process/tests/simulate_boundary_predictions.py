@@ -39,6 +39,8 @@ DATASET_CONFIGS = {
     "scannet25k": "calculate/configs/scannet25k.json",
     "pcontext59": "calculate/configs/pcontext59.json",
     "pcontext60": "calculate/configs/pcontext60.json",
+    "coco_stuff171": "calculate/configs/coco_stuff171.json",
+    "coco_object81": "calculate/configs/coco_object81.json",
 }
 
 

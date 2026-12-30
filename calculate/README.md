@@ -8,7 +8,7 @@
 
 区域 IoU/mIoU 现默认调用 MMSegmentation 官方接口，新增 `IoU_eval.py` 及官方/历史对照模式，详见 [区域指标实现和测试](third_party_process/scripts/README.md#区域-iou--mioummsegmentation)。核心调用链为 `eval.py → scripts/IoU_eval.py → scripts/IoU_statistics.py`（多指标模式通过 `metrics.MetricEvaluator` 组合；共享 `evaluation_run.py` 调用 `data.py` 并保存结果）。原 `metrics.Evaluator` 保留用于历史结果对照。
 
-当前支持 **VOC2012 Segmentation val（21 类或 20 类）**、**ScanNet-25k v2 val 场景帧（NYU40，40 类）** 和 **Pascal Context val（PC-59 或 PC-60，5,105 张）**。只评价 2D 语义标签，不读取实例标签、深度或训练集。
+当前支持 **VOC2012 Segmentation val（21 类或 20 类）**、**ScanNet-25k v2 val 场景帧（NYU40，40 类）**、**Pascal Context val（PC-59 或 PC-60，5,105 张）** 和 **COCO val2017（Stuff 171 类或 Object 81 类，5,000 张）**。只评价 2D 语义标签，不读取实例标签、深度或训练集。
 
 
 ## 统一标签接口（2026-12-11）
@@ -79,12 +79,34 @@ calculate/
 | VOC2012 | `ImageSets/Segmentation/val.txt`；`SegmentationClass/<id>.png` | 0 为背景，1–20 为前景；磁盘 255 → 内部 -1；主指标含背景 |
 | ScanNet-25k | `metadata/official/scannetv2_val.txt` 中所有场景的 25k 帧；`scene/label/<frame>.png` | 完整原始 NYU40 ID 1–40 对应评价 ID 0–39（减 1）；原始 0 忽略为 -1；没有额外背景类 |
 | Pascal Context PC-59 | 数据集根目录 val.txt；Labels_59/<id>.png | PNG 1..59 → 评价 0..58，PNG 0 → -1；不评价背景 |
+| COCO-Stuff 171 | `coco_stuff_processed/masks/val/<id>.png` | 0..170 保持不变，0 为 person，255 → -1 |
+| COCO-Object 81 | `coco_object_processed/masks/val/<id>.png` | 0 为背景，1..80 为物体，全部计分，磁盘无忽略值 |
 
 ScanNet 25k 的 `label` 已是 NYU40 编码，**不再用 TSV 做 raw-ID → NYU40 转换**。当前恢复为本项目 **val40** 协议，所有 40 个语义类别均保留。此前 val20 是 ScanNet 官方 benchmark 的 20 类筛选，与 VOC 类别无关；旧 val20 结果单独保留，不能与 val40 或官方 test 成绩混用。依据：[ScanNet 数据及类别说明](https://kaldir.vc.in.tum.de/scannet_benchmark/documentation)、[官方评估类别 ID](https://github.com/ScanNet/ScanNet/blob/master/BenchmarkScripts/3d_evaluation/evaluate_semantic_label.py)。
 
 真实预测必须是单通道/调色板整数 PNG，像素是连续的**评价 ID**。VOC 命名为 `<id>.png`，ScanNet 为 `<scene>/<frame>.png`。ScanNet 模型若输出原始 NYU40 ID，必须在模型适配端将 1–40 减 1。评价 ID 0 在 ScanNet 表示 wall，在 VOC20 和 PC-59 表示 aeroplane，在 VOC21 和 PC-60 表示 background。区域指标在有效 GT 像素上拒绝越界预测，V2 边界适配器进一步要求真实预测整张图都是有效类别，即使 GT 为 ignore 也不能预测 -1。
 
 [模拟器](third_party_process/tests/README.md)导出的新版目录在 `simulation.json` 中标记 `gt-ignore-mask-v1`。使用 `--pred-dir` 读取该目录时，框架还原并核对模拟图与 GT 的 ignore 位置，将结果标记为 `simulation`。这类测试使用了 GT 的有效区域，不能当作真实模型成绩。
+
+## COCO2017
+
+两套配置的 `data_root` 都是 `0 datasets/COCO2017`。图像来自 `raw/val2017/<id>.jpg`，GT 直接引用 DINOde 处理后的单通道 PNG。请勿对这些 PNG 再应用 `raw/DINOde_COCO_mapping.json`。
+
+- **Stuff** 的前 80 类为物体，后 91 类为 stuff。读取时只将 `255` 转为 `-1`。真实预测在整张图上都要输出 `0..170`，包括 GT 忽略位置。现有 Boundary IoU V2 会保留这些位置上的预测边界。
+- **Object** 的 `1..80` 对应 Stuff 的 `0..79`。DINOde 已将 stuff 区域和原始未标注像素合并为背景 `0`。背景参与指标，全部 48 张纯背景图均保留。
+
+模型按所选配置的 `classes` 顺序导出类别 ID。两套预测分别平铺存放，例如 `preds/my_model/coco_stuff171/000000000139.png` 和 `preds/my_model/coco_object81/000000000139.png`。从项目根目录执行以下命令可评估各自的前 5 张，去掉 `--limit 5` 即可评估全集。
+
+```bash
+python calculate/eval.py --config calculate/configs/coco_stuff171.json \
+  --pred-dir preds/my_model/coco_stuff171 --limit 5 --metrics all
+python calculate/eval.py --config calculate/configs/coco_object81.json \
+  --pred-dir preds/my_model/coco_object81 --limit 5 --metrics all
+```
+
+固定名单 `1 preprocess/COCO2017/val2017.txt` 按原图文件名升序保存 5,000 个 12 位 ID，已逐项核对两份 DINOde 验证集 NPY。评估和重建索引都不依赖 NPY 内的绝对路径。换模型时直接复用索引。
+
+如需重建，在项目根目录运行 `python "1 preprocess/COCO2017/prepare.py"`，也可追加 `--config calculate/configs/coco_object81.json` 单独处理一个基准。脚本按相对于 `data_root` 的 `label_vocabulary.source` 核对类别表及顺序，从该类别表所在目录的 `masks/val` 读取 GT，调用 `build_index` 记录逐图 SHA-256。已有索引内容发生变化时需核对后显式传入 `--overwrite`。
 
 ## ScanNet 类别词汇与提示词
 
@@ -148,6 +170,8 @@ python calculate/eval.py \
 | Pascal Context val，60 类 | `calculate/configs/pcontext60.json` | `1 preprocess/pcontext60/val_index.json` |
 | ScanNet-25k val，40 类 | `calculate/configs/scannet25k.json` | `1 preprocess/Scannet-25k/val_index.json` |
 | Pascal Context val，59 类 | `calculate/configs/pcontext59.json` | `1 preprocess/pcontext59/val_index.json` |
+| COCO-Stuff val2017，171 类 | `calculate/configs/coco_stuff171.json` | `1 preprocess/COCO2017/coco_stuff171/val_index.json` |
+| COCO-Object val2017，81 类 | `calculate/configs/coco_object81.json` | `1 preprocess/COCO2017/coco_object81/val_index.json` |
 
 | `--metrics` | 输出指标 | 统计实现 |
 | --- | --- | --- |
@@ -275,7 +299,7 @@ MetricEvaluator 按开关组合：
 | `protocol.boundary_ratio` | 沿用当前协议填 `0.02` | 仅生成索引时可省略；建议现在填好，供完整评估使用 |
 | `protocol.bf_tolerances` | 沿用当前协议填 `[2, 5]`，单位为像素 | 仅生成索引时可省略；建议现在填好，供完整评估使用 |
 | `text_classes` | 可选的模型文本类别短语，顺序、数量与 `classes` 一致 | 可完全省略；一旦提供，每项必须是非空字符串 |
-| `label_vocabulary` | 可选的词表来源说明，可参考 ScanNet 配置 | 可完全省略，当前索引生成与算分不依赖它 |
+| `label_vocabulary` | 词表来源说明，可参考 ScanNet 和 COCO2017 配置 | 通用评估入口可省略，COCO2017 的索引脚本使用其中的 `source` 和 `sha256` |
 
 表中的“可省略”是指暂不写这个键，不是填 `""`、`null` 或空列表；代码不会自动补全评估所需字段。三个 `protocol.*` 字段要放在同一个 `"protocol": {...}` 对象中。
 

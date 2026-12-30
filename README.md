@@ -4,6 +4,218 @@
 
 除 `0 datasets/` 外，主要记住三个位置：**`1 preprocess/` 定名单，`calculate/` 算分，`calculate/runs/` 看结果。**
 
+## 数据集复现
+
+[下载清单](#下载与备份清单) · [目录树](#数据目录与元文件) · [生成 GT](#从原包生成-gt) · [迁移自检](#基准配置与迁移自检) · [模型评估](#ovss指标统计框架使用说明)
+
+**7 个基准共用 4 套数据。** Git 忽略了 `0 datasets/`，迁移时请复制实际数据或在新机器上重建软链接，同时保留项目的 `calculate/configs/` 和 `1 preprocess/`。目录名区分大小写，图像 ID 和帧号保留前导零。
+
+- **已有处理好的数据**可直接复用固定索引。离线算分需要配置、索引、GT 和预测，模型推理和重建索引还需要原图。
+- **从零恢复**时，先按下表备齐原包和配套文件，再按目录树解压或生成 GT。尤其注意项目自制的映射表和脚本，官方数据包不含这些文件。
+
+### 下载与备份清单
+
+| 数据集 | 原始下载 | 另行保留 |
+| --- | --- | --- |
+| PASCAL VOC 2012 | [VOC2012](https://www.robots.ox.ac.uk/~vgg/projects/pascal/VOC/voc2012/) 的 `VOCtrainval_11-May-2012.tar` | 包内已含语义 GT 和分割划分 |
+| Pascal Context | [VOC2010](https://www.robots.ox.ac.uk/~vgg/projects/pascal/VOC/voc2010/) 的 `VOCtrainval_03-May-2010.tar` 和 [Context](https://cs.stanford.edu/~roozbeh/pascal-context/) 的 `trainval.tar.gz` | 从项目网盘备份取回 `pc59_mapping.json`、`preprocess_pc59.py`、`README_PC59.md` |
+| ScanNet-25k | [按官方流程申请下载](https://github.com/ScanNet/ScanNet#scannet-data)后获取 `scannet_frames_25k.zip` 和 `scannetv2-labels.combined.tsv` | [官方场景划分](https://github.com/ScanNet/ScanNet/tree/master/Tasks/Benchmark)中的 `scannetv2_train.txt`、`scannetv2_val.txt`、`scannetv2_test.txt` |
+| COCO2017 | [COCO-Stuff 下载页](https://github.com/nightrome/cocostuff#downloads)的 `val2017.zip` 和 `stuffthingmaps_trainval2017.zip` | DINOde 版本 `0a2c518` 的 [Stuff 脚本](https://github.com/yoon307/DINOde/blob/0a2c5182c44107fdd8c786b2192fcc3c5e5bebd1/processing/coco_stuff/coco_stuff_processor.py)、[Object 脚本](https://github.com/yoon307/DINOde/blob/0a2c5182c44107fdd8c786b2192fcc3c5e5bebd1/processing/coco_object/coco_object_processor.py)和项目自存的两份映射表 |
+
+### 数据目录与元文件
+
+以下路径均从项目根目录开始。VOC2012 和 ScanNet 的压缩包可另存，图中标出建议归档位置。标有「生成」的文件可由下方步骤重建。
+
+#### VOC20 / VOC21
+
+将原包解压得到的 `VOCdevkit/VOC2012` 目录放置或链接到下图的 `VOC2012/`。两个基准共用 `SegmentationClass/`，通过配置决定是否评价背景。
+
+```text
+0 datasets/PASCAL-VOC-2012/
+├── VOCtrainval_11-May-2012.tar             # 原包，可另存
+└── VOC2012/                               # data_root
+    ├── JPEGImages/<id>.jpg
+    ├── SegmentationClass/<id>.png         # 语义 GT
+    ├── ImageSets/
+    │   ├── Segmentation/
+    │   │   ├── train.txt
+    │   │   ├── val.txt                    # 重建索引用此名单，1,449 张
+    │   │   └── trainval.txt
+    │   ├── Main/                          # 以下为其他任务划分
+    │   ├── Action/
+    │   └── Layout/
+    ├── Annotations/<id>.xml               # 检测标注，算分不用
+    └── SegmentationObject/<id>.png        # 实例标注，算分不用
+```
+
+#### PC-59 / PC-60
+
+两套配置共用 `pcontext59/`。从头转换需完整的 4,998 张训练和 5,105 张验证标注。请使用 `trainval.tar.gz` 中的 MAT，`59_context_labels.tar.gz` 存放的是分类器预测。**划分取自 VOC2010 的 `ImageSets/Main/`，GT 取自 Context 的 `trainval/`。**
+
+```text
+0 datasets/pcontext59/                     # data_root
+├── VOCtrainval_03-May-2010.tar             # 原图和划分
+├── trainval.tar.gz                        # Context 标注和词表
+├── pc59_mapping.json                      # 项目备份，原始 ID 到 59 类的映射
+├── preprocess_pc59.py                     # 项目备份，转换和校验脚本
+├── README_PC59.md                         # 项目备份，环境与恢复说明
+├── VOCdevkit/VOC2010/
+│   ├── JPEGImages/<id>.jpg                # 原包共 11,321 张，按名单选取
+│   ├── ImageSets/
+│   │   ├── Main/
+│   │   │   ├── train.txt                  # 转换脚本读取
+│   │   │   ├── val.txt                    # 转换脚本读取
+│   │   │   └── trainval.txt
+│   │   ├── Segmentation/                  # 以下为 VOC 自带划分和标注
+│   │   ├── Action/
+│   │   └── Layout/
+│   ├── Annotations/
+│   ├── SegmentationClass/                 # PC-59 和 PC-60 均不使用
+│   └── SegmentationObject/
+├── labels.txt                             # 原始类别词表
+├── trainval/<id>.mat                      # 共 10,103 个 LabelMap
+├── JPEGImages -> VOCdevkit/VOC2010/JPEGImages  # 生成，迁移时保留链接目标
+├── Labels_59/<id>.png                     # 生成，两个基准共用的语义 GT
+├── train.txt                              # 生成
+├── val.txt                                # 生成，重建索引用此名单
+└── preprocess_report.json                 # 生成，转换校验报告
+```
+
+#### ScanNet-25k / NYU40
+
+使用[官方预处理的 25k 帧](https://kaldir.vc.in.tum.de/scannet_benchmark/documentation)。解压后确保场景目录直接位于 `data/scannet_frames_25k/` 内。将 v2 划分文件放进 `data/metadata/official/`，重建索引只读 `scannetv2_val.txt`。当前 `label/` 已采用 NYU40 编号，TSV 用于核对词表，无需再次映射。
+
+```text
+0 datasets/Scannet-25k/
+├── scannet_frames_25k.zip                 # 原包，可另存
+└── data/                                  # data_root
+    ├── scannetv2-labels.combined.tsv      # 类别映射和 NYU40 名称
+    ├── metadata/official/
+    │   ├── scannetv2_train.txt
+    │   ├── scannetv2_val.txt              # 重建索引用此名单，312 个场景
+    │   └── scannetv2_test.txt
+    └── scannet_frames_25k/<scene>/        # 如 scene0568_00
+        ├── color/<frame>.jpg              # 如 000000.jpg
+        ├── label/<frame>.png              # 同帧语义 GT
+        ├── depth/<frame>.png              # 以下为附带数据，当前算分不用
+        ├── instance/<frame>.png
+        ├── pose/<frame>.txt
+        ├── intrinsics_color.txt
+        └── intrinsics_depth.txt
+```
+
+#### COCO-Stuff 171 / COCO-Object 81
+
+两个基准共用 `raw/val2017/` 原图和 `raw/annotations/val2017/` 原始语义 PNG，分别生成两套 GT。下载时选同时包含 thing 和 stuff 的 **`stuffthingmaps_trainval2017.zip`**。只做验证集无需训练图像或 captions。
+
+```text
+0 datasets/COCO2017/                       # data_root
+├── downloads/
+│   ├── val2017.zip                        # 原始图像包
+│   ├── stuffthingmaps_trainval2017.zip    # 原始语义标签包
+│   └── DINOde-0a2c518/                    # 上表所列版本
+│       ├── coco_stuff_processor.py
+│       └── coco_object_processor.py
+├── raw/
+│   ├── val2017/<id>.jpg                   # 5,000 张，如 000000000139.jpg
+│   ├── annotations/
+│   │   ├── val2017/<id>.png               # 5,000 张原始标签
+│   │   └── train2017/                     # 完整解压时附带，可省略
+│   ├── DINOde_COCO_mapping.json           # 项目备份，用于核对映射
+│   └── DINOde_COCO_mapping.csv            # 项目备份，用于逐类查阅
+├── coco_stuff_processed/                  # 生成
+│   ├── masks/val/<id>.png                 # Stuff GT
+│   ├── coco_stuff_class_names.json        # 重建索引需核对类别表
+│   └── coco_stuff_val.npy                 # DINOde 样本记录
+└── coco_object_processed/                 # 生成
+    ├── masks/val/<id>.png                 # Object GT
+    ├── coco_object_class_names.json       # 重建索引需核对类别表
+    └── coco_object_val.npy                # DINOde 样本记录
+```
+
+框架按 `1 preprocess/COCO2017/val2017.txt` 重建两套索引，不依赖 `.npy` 内的绝对路径。两份 `DINOde_COCO_mapping` 文件仅供校验，转换脚本自带映射。详见 [COCO2017 使用说明](calculate/README.md#coco2017)。
+
+### 从原包生成 GT
+
+VOC2012 和 ScanNet-25k 解压后即可使用语义标签。Pascal Context 和 COCO2017 如已有上图的处理结果，可跳过转换。以下命令分别从项目根目录执行，仅用于在新目录中恢复数据。
+
+<details>
+<summary>Pascal Context · 解压两份原包并运行转换脚本</summary>
+
+将两个原包和三个备份文件放进同一个 `pcontext59/` 目录。**请复制 `preprocess_pc59.py` 文件本身**，脚本按自身的真实路径定位数据。可以链接整个数据目录，单独链接脚本会让它读写链接目标所在的目录。
+
+按 `README_PC59.md` 准备支持软链接的环境。本项目使用 Python 3.10、NumPy 1.26.4、SciPy 1.15.3 和 Pillow 12.3.0。脚本会校验完整划分并生成 `JPEGImages` 链接、`Labels_59/` 和转换报告。
+
+```bash
+cd "0 datasets/pcontext59"
+tar -xf VOCtrainval_03-May-2010.tar
+tar -xzf trainval.tar.gz
+python -u preprocess_pc59.py
+```
+
+首次在空目录恢复时，末行应包含 `created=10103`。若显示 `verified_existing=10103`，说明脚本复用了已有标签，请核对实际输出目录。
+
+</details>
+
+<details>
+<summary>COCO2017 · 只解压验证集并调用两份 DINOde 脚本</summary>
+
+本项目使用 Python 3.10、NumPy 1.26.0、Pillow 10.0.1 和 tqdm 4.66.1。两个 ZIP 内都带有 `val2017/`，分别解压到 `raw/` 和 `raw/annotations/`。Stuff 脚本的命令行入口会先处理训练集，下面直接调用函数并指定 `val`。缺少 `captions_val2017.json` 的提示不影响分割 GT。
+
+```bash
+cd "0 datasets/COCO2017"
+mkdir -p raw/annotations
+unzip -n downloads/val2017.zip -d raw
+unzip -n downloads/stuffthingmaps_trainval2017.zip 'val2017/*' -d raw/annotations
+PYTHONPATH=downloads/DINOde-0a2c518 python -B - <<'PY'
+from pathlib import Path
+from coco_stuff_processor import process_coco_stuff
+from coco_object_processor import process_coco_object
+
+root = Path.cwd()
+raw = str(root / "raw")
+process_coco_stuff(raw, str(root / "coco_stuff_processed"), "val")
+process_coco_object(raw, str(root / "coco_object_processed"), "val")
+PY
+```
+
+</details>
+
+### 基准配置与迁移自检
+
+| 基准 | 验证样本 | 配置文件（`calculate/configs/` 下） | 索引目录（`1 preprocess/` 下，均含 `val_index.json`） |
+| --- | ---: | --- | --- |
+| VOC20 | 1,449 | `voc2012-VOC20.json` | `PASCAL-VOC-2012-VOC20/` |
+| VOC21 | 1,449 | `voc2012.json` | `PASCAL-VOC-2012/` |
+| PC-59 | 5,105 | `pcontext59.json` | `pcontext59/` |
+| PC-60 | 5,105 | `pcontext60.json` | `pcontext60/` |
+| ScanNet NYU40 | 5,436 帧 | `scannet25k.json` | `Scannet-25k/` |
+| COCO-Stuff 171 | 5,000 | `coco_stuff171.json` | `COCO2017/coco_stuff171/` |
+| COCO-Object 81 | 5,000 | `coco_object81.json` | `COCO2017/coco_object81/` |
+
+**迁移后直接复用固定索引。** 在项目根目录用 `datasetProcess` 环境自检首张 GT。将示例配置换成目标基准的配置，去掉 `--limit 1` 可检查全集。自检通过时 mIoU 为 1.0。
+
+```bash
+python calculate/eval.py --config calculate/configs/coco_stuff171.json \
+  --gt-as-prediction --limit 1 --metrics miou
+```
+
+<details>
+<summary>需要重建固定索引时展开</summary>
+
+从项目根目录运行 `python "1 preprocess/<脚本路径>" --config calculate/configs/<配置文件>`。同一脚本可以配合不同配置生成各自的索引。仅更换机器或存储位置时，直接复用原索引即可。
+
+| 基准 | 脚本路径 | 验证名单或类别表 |
+| --- | --- | --- |
+| VOC20 / VOC21 | `PASCAL-VOC-2012/prepare.py` | `ImageSets/Segmentation/val.txt` |
+| PC-59 / PC-60 | `pcontext59/prepare.py` | `pcontext59/` 根目录的 `val.txt` |
+| ScanNet NYU40 | `Scannet-25k/prepare.py` | `metadata/official/scannetv2_val.txt` |
+| COCO-Stuff / Object | `COCO2017/prepare.py` | 脚本旁的 `val2017.txt` 和对应的 `*_class_names.json` |
+
+固定索引记录每张 GT 的 SHA-256。重新生成 PNG 后若校验值变化，请先核对样本、像素和类别顺序，再用 `--overwrite` 更新受影响的索引。
+
+</details>
+
 ## OVSS指标统计框架使用说明
 
 **配置定义词表和映射，`data.py` 统一 GT，模型适配端对齐预测，指标模块负责计算。**本框架离线读取已保存的预测，不运行模型推理。
@@ -53,92 +265,15 @@ python calculate/eval.py \
 
 新增数据集时，补充配置和 `prepare.py` 生成固定索引；只有原始标注格式不符合读取要求时，才另做格式转换。详细约定与回归调试见 [calculate/README.md](calculate/README.md)。
 
-### 推荐的数据集结构（按当前工作空间）
-
-当前使用 **PASCAL VOC 2012、ScanNet-25k 和 Pascal Context-59**。建议保持下面的目录层级，与现有配置和固定索引直接对应。数据可以实际存放在其他磁盘，通过软链接接入 `0 datasets/`；当前 `PASCAL-VOC-2012/VOC2012`、`Scannet-25k/data` 和 `pcontext59` 都是这样的入口。换机器时重新建立链接或放入实际目录即可，无需沿用本机的绝对路径。
-
-下图列出当前评估和数据复现相关的主要内容，其他原有文件可以继续保留。
-
-```text
-0 datasets/
-├── PASCAL-VOC-2012/
-│   └── VOC2012/                         # voc2012.json 的 data_root
-│       ├── JPEGImages/                  # 原始 RGB：<id>.jpg
-│       ├── SegmentationClass/           # 语义 GT：<id>.png
-│       └── ImageSets/
-│           └── Segmentation/
-│               ├── train.txt
-│               ├── val.txt              # 当前验证名单来源
-│               └── trainval.txt
-├── Scannet-25k/
-│   └── data/                            # scannet25k.json 的 data_root
-│       ├── metadata/
-│       │   └── official/
-│       │       ├── scannetv2_train.txt
-│       │       ├── scannetv2_val.txt     # 当前验证场景名单来源
-│       │       └── scannetv2_test.txt
-│       └── scannet_frames_25k/
-│           └── <scene>/                 # 如 scene0568_00
-│               ├── color/<frame>.jpg    # 如 000000.jpg
-│               └── label/<frame>.png    # 同帧的 NYU40 语义 GT
-└── pcontext59/                          # pcontext59.json 的 data_root
-    ├── VOCtrainval_03-May-2010.tar       # 核心备份：原始 VOC2010 图片和划分
-    ├── trainval.tar.gz                  # 核心备份：原始 Context MAT 标注和词表
-    ├── pc59_mapping.json                # 核心备份：已核对的 59 类映射
-    ├── preprocess_pc59.py               # 核心备份：GT 转换及校验脚本
-    ├── README_PC59.md                   # 核心备份：环境、转换和复现说明
-    ├── VOCdevkit/VOC2010/               # 从 VOC2010 原始包解压
-    ├── trainval/                        # 从 Context 原始包解压，含 <id>.mat
-    ├── labels.txt                      # 从 Context 原始包解压的原始类别词表
-    ├── JPEGImages/                     # 相对链接 → VOCdevkit/VOC2010/JPEGImages
-    ├── Labels_59/                      # 转换后的语义 GT：<id>.png
-    ├── train.txt                       # 4,998 张，来自 VOC2010 ImageSets/Main
-    ├── val.txt                         # 5,105 张，来自 VOC2010 ImageSets/Main
-    └── preprocess_report.json          # 转换与校验报告，由脚本生成
-```
-
-三个数据集与框架的对应关系如下；表中的路径都相对于工作空间根目录，验证数量以当前已保存的 `val_index.json` 为准。
-
-| 数据集 | 配置文件（位于 `calculate/configs/`） | `data_root` | 固定验证索引 | 当前验证数量 |
-| --- | --- | --- | --- | --- |
-| VOC2012 | `voc2012.json` | `0 datasets/PASCAL-VOC-2012/VOC2012` | `1 preprocess/PASCAL-VOC-2012/val_index.json` | 1,449 张 |
-| ScanNet-25k | `scannet25k.json` | `0 datasets/Scannet-25k/data` | `1 preprocess/Scannet-25k/val_index.json` | 5,436 帧 |
-| PC-59 | `pcontext59.json` | `0 datasets/pcontext59` | `1 preprocess/pcontext59/val_index.json` | 5,105 张 |
-
-**VOC2012 与 ScanNet-25k：保留现有数据布局即可。** VOC 使用 `SegmentationClass/`，不使用实例标注 `SegmentationObject/`；GT 的 `0..20` 为有效类别（包含背景），`255` 为忽略。ScanNet 使用验证场景内的 `color/` 和 `label/`；当前 25k 数据的 `label/` 已是 NYU40 编号，`1..40` 为有效类别、`0` 为忽略，读取时映射到评价 ID `0..39`。其他深度、位姿、实例数据和本地实验子目录可原样保留，当前语义指标评估不读取它们。
-
-**PC-59：核心文件和数据已另行打包上传网盘，恢复时按上述结构放置。** 从头重建需要保留图中标注“核心备份”的五个文件；下载后按包内 `README_PC59.md` 配置转换依赖，在数据集目录解压两个原始包，再运行 `preprocess_pc59.py`，即可生成图片入口、`Labels_59/`、训练/验证名单和校验报告。若已恢复完整的生成数据，可直接复用；移动目录时须同时保留 `VOCdevkit/VOC2010/`，确保 `JPEGImages` 的相对链接有效。
-
-PC-59 的 GT 是 `Labels_59/` 中转换后的 PNG：`1..59` 为有效类别、`0` 为忽略，评估读取时映射到 `0..58`。不要用 VOC 的 `SegmentationClass/` 或 `ImageSets/Segmentation/` 替代 Context 的 GT 和名单。`59_context_labels.tar.gz` 是作者模型预测包，不是 GT，也不是本项目恢复数据所需的文件。
-
-**接回工作空间时：**先确认三个配置中的 `data_root` 能访问上述目录，再复用 `1 preprocess/` 中的固定索引。只迁移存储位置、文件内容未变时，无需重新生成索引；若重新转换 PC-59 导致 GT 文件 SHA-256 与旧索引不一致，应先核对标签和名单，再通过对应 `prepare.py --overwrite` 显式更新索引。`preprocess_report.json` 是数据转换报告，不能替代评估用的 `val_index.json`。
-
-`0 datasets/` 已由根目录 `.gitignore` 忽略，克隆代码仓库不会同时取得数据或这些软链接；数据通过原始数据包或网盘备份单独恢复，仓库保留评估配置、索引生成脚本和固定索引。
-
 ## 目录一眼看懂
 
 ```text
 本工作空间/
 ├── README.md                  目录导航：先看这份⭐
-├── 0 datasets/                数据集（需要手动配置，可以是软链接，结构自定义，只要配置索引json）（0）
-│   ├── PASCAL-VOC-2012/       准备对应的数据集和GT（数据集的预处理需在对应数据集目录下完成）
-|   |   |——...                 预处理包括：清楚数据集原生标签映射规则，对应数据集配置json需要
-│   ├── Scannet-25k/               
-│   └── pcontext59/                
-├── 1 preprocess/                  准备“评估名单”，确定用哪些图片、对应哪张真值（2）
-|   |                          （有了索引、模型按照configs的词表和映射规则推理、预测index整理输出）
-│   ├── PASCAL-VOC-2012/           VOC 专用的名单生成脚本和名单
-│   │   ├── prepare.py             按官方验证集划分生成名单
-│   │   └── val_index.json         已生成的固定名单，评估时直接读取
-│   ├── Scannet-25k/               ScanNet 专用的名单生成脚本和名单
-│   │   ├── prepare.py             选出官方验证场景中的帧，生成名单
-│   │   └── val_index.json         已生成的固定名单，保留完整 NYU40 类别信息
-│   └── pcontext59/                PC-59 验证索引生成入口和 5,105 张固定名单
-├── calculate/                     多个数据集共用的“算分工具”
-│   ├── configs/                   设置区：数据在哪里、有哪些类别、按什么规则算分（1）
-│   │   ├── voc2012.json           VOC 的设置：21 类，包含背景
-│   │   ├── scannet25k.json        ScanNet 的设置：完整 NYU40，40 类
-│   │   └── pcontext59.json        Pascal Context 的设置：59 类
+├── 0 datasets/                    原图和语义 GT，目录结构见上文
+├── 1 preprocess/                  各基准的固定验证索引和索引生成脚本
+├── calculate/                     统一评估入口
+│   ├── configs/                   各基准的数据根目录、索引路径、词表和映射
 │   ├── data.py                    读取名单、真值和预测，把标签编号对应起来
 │   ├── metrics.py                 根据预测与真值计算分数，附带算法自检
 │   ├── eval.py                    启动入口：把读取、计算、保存串起来
@@ -196,7 +331,7 @@ PC-59 的 GT 是 `Labels_59/` 中转换后的 PNG：`1..59` 为有效类别、`0
 当前统一使用 conda 环境 **`datasetProcess`**。完整使用方法见 [calculate/README.md](calculate/README.md)。
 
 ## 标签映射逻辑（后续模型复现、推理时要匹配）
-⭐当前三个数据集由 `calculate/configs/` 定义类别及磁盘编号映射，`data.py` 统一输出 int32 标签（有效 ID 0..C-1、ignore=-1）；模型预测采用同序的有效 ID。PC-59 原始标注转换见数据集内 README_PC59.md，固定验证索引生成见 `1 preprocess/pcontext59/prepare.py`。
+⭐各基准由 `calculate/configs/` 定义类别及磁盘编号映射，`data.py` 统一输出 int32 标签（有效 ID 0..C-1、ignore=-1）。模型预测采用同序的有效 ID。PC-59 原始标注转换见数据集内 README_PC59.md，固定验证索引生成见 `1 preprocess/pcontext59/prepare.py`。
 
 两条路径最终对齐为：
 ```
@@ -215,9 +350,13 @@ GT：原始 wall=1 ──data.py──→ 评价 wall=0
 
 | 当前数据集 | GT 有效编号：磁盘 → 评价 | GT ignore：磁盘 → 评价 |
 | --- | --- | --- |
-| VOC2012 | `0..20 → 0..20`，不变，保留背景类 | `255 → -1` |
+| VOC20 | `1..20 → 0..19` | `0、255 → -1` |
+| VOC21 | `0..20 → 0..20`，0 为有效背景 | `255 → -1` |
 | ScanNet NYU40 | `1..40 → 0..39`，减 1 | `0 → -1` |
 | PC-59 PNG | `1..59 → 0..58`，减 1 | `0 → -1` |
+| PC-60 PNG | `0..59 → 0..59`，0 为有效背景 | 无 |
+| COCO-Stuff 171 | `0..170 → 0..170`，0 为 person | `255 → -1` |
+| COCO-Object 81 | `0..80 → 0..80`，0 为有效背景 | 无 |
 
 “不变或减 1”只是当前配置的结果，不是写死的规则。例如新数据集 `source_label_ids=[7,23,300]`，仍会按顺序映射成评价 ID `[0,1,2]`。
 
