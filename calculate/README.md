@@ -8,7 +8,7 @@
 
 区域 IoU/mIoU 现默认调用 MMSegmentation 官方接口，新增 `IoU_eval.py` 及官方/历史对照模式，详见 [区域指标实现和测试](third_party_process/scripts/README.md#区域-iou--mioummsegmentation)。核心调用链为 `eval.py → scripts/IoU_eval.py → scripts/IoU_statistics.py`（多指标模式通过 `metrics.MetricEvaluator` 组合；共享 `evaluation_run.py` 调用 `data.py` 并保存结果）。原 `metrics.Evaluator` 保留用于历史结果对照。
 
-当前支持 **VOC2012 Segmentation val（21 类或 20 类）**、**ScanNet-25k v2 val 场景帧（NYU40，40 类）**、**Pascal Context val（PC-59 或 PC-60，5,105 张）** 和 **COCO val2017（Stuff 171 类或 Object 81 类，5,000 张）**。只评价 2D 语义标签，不读取实例标签、深度或训练集。
+当前支持 **VOC2012 Segmentation val（21 类或 20 类）**、**ScanNet-25k v2 val 场景帧（NYU40，40 类）**、**Pascal Context val（PC-59 或 PC-60，5,105 张）**、**COCO val2017（Stuff 171 类或 Object 81 类，5,000 张）**、**ADE20K_nb（150 类，2,000 张）** 和 **Cityscapes19（19 类，500 张）**。只评价 2D 语义标签，不读取实例标签、深度或训练集。
 
 
 ## 统一标签接口（2026-12-11）
@@ -81,6 +81,8 @@ calculate/
 | Pascal Context PC-59 | 数据集根目录 val.txt；Labels_59/<id>.png | PNG 1..59 → 评价 0..58，PNG 0 → -1；不评价背景 |
 | COCO-Stuff 171 | `coco_stuff_processed/masks/val/<id>.png` | 0..170 保持不变，0 为 person，255 → -1 |
 | COCO-Object 81 | `coco_object_processed/masks/val/<id>.png` | 0 为背景，1..80 为物体，全部计分，磁盘无忽略值 |
+| ADE20K_nb | `annotations/validation/<id>.png` | 1..150 → 0..149，磁盘 0 → -1，无背景通道 |
+| Cityscapes19 | `gtFine/val/<city>/<id>_gtFine_labelTrainIds.png` | 0..18 保持不变，0 为 road，255 → -1 |
 
 ScanNet 25k 的 `label` 已是 NYU40 编码，**不再用 TSV 做 raw-ID → NYU40 转换**。当前恢复为本项目 **val40** 协议，所有 40 个语义类别均保留。此前 val20 是 ScanNet 官方 benchmark 的 20 类筛选，与 VOC 类别无关；旧 val20 结果单独保留，不能与 val40 或官方 test 成绩混用。依据：[ScanNet 数据及类别说明](https://kaldir.vc.in.tum.de/scannet_benchmark/documentation)、[官方评估类别 ID](https://github.com/ScanNet/ScanNet/blob/master/BenchmarkScripts/3d_evaluation/evaluate_semantic_label.py)。
 
@@ -107,6 +109,30 @@ python calculate/eval.py --config calculate/configs/coco_object81.json \
 固定名单 `1 preprocess/COCO2017/val2017.txt` 按原图文件名升序保存 5,000 个 12 位 ID，已逐项核对两份 DINOde 验证集 NPY。评估和重建索引都不依赖 NPY 内的绝对路径。换模型时直接复用索引。
 
 如需重建，在项目根目录运行 `python "1 preprocess/COCO2017/prepare.py"`，也可追加 `--config calculate/configs/coco_object81.json` 单独处理一个基准。脚本按相对于 `data_root` 的 `label_vocabulary.source` 核对类别表及顺序，从该类别表所在目录的 `masks/val` 读取 GT，调用 `build_index` 记录逐图 SHA-256。已有索引内容发生变化时需核对后显式传入 `--overwrite`。
+
+## ADE20K_nb
+
+`configs/ade20k_nb.json` 直接引用 `0 datasets/ADE20K/raw/ADEChallengeData2016`。框架在读取原始 GT 时忽略 0，将 1..150 映射为 0..149。模型按配置中的 150 个类别输出，整张预测图都使用有效 ID，首类为 `wall`，末类为 `flag`。保留完整文件名，例如 `preds/my_model/ade20k_nb/ADE_val_00000001.png`。
+
+从项目根目录评估前 5 张，去掉 `--limit 5` 即可评估全集。
+
+```bash
+python calculate/eval.py --config calculate/configs/ade20k_nb.json \
+  --pred-dir preds/my_model/ade20k_nb --limit 5 --metrics all
+```
+
+重建索引时运行 `python "1 preprocess/ADE20K_nb/prepare.py"`。脚本按 `sceneCategories.txt` 首列中的 `ADE_val_` ID 匹配原图和 GT，按 `objectInfo150.txt` 的 `Idx` 核对词表。每类取 `Name` 中第一个完整名称，保留多词短语。类别表中的 `Val` 统计不参与样本选择。
+
+## Cityscapes19
+
+`configs/cityscapes19.json` 以 `0 datasets/Cityscapes/raw` 为数据根目录。使用 [Cityscapes 的 trainId 顺序](https://github.com/mcordts/cityscapesScripts/blob/master/cityscapesscripts/helpers/labels.py)，直接读取 `*_gtFine_labelTrainIds.png`。整张预测图使用 `0..18`，尺寸为 2048×1024（宽×高）。保留城市子目录，去掉原图的 `_leftImg8bit` 后缀，例如 `preds/my_model/cityscapes19/frankfurt/frankfurt_000000_000294.png`。
+
+```bash
+python calculate/eval.py --config calculate/configs/cityscapes19.json \
+  --pred-dir preds/my_model/cityscapes19 --metrics all
+```
+
+重建索引时运行 `python "1 preprocess/cityscapes19/prepare.py"`。脚本旁的 `val.txt` 按原包 `leftImg8bit/val/` 下的城市和帧名排序，固定 frankfurt 267 帧、lindau 59 帧、munster 174 帧。
 
 ## ScanNet 类别词汇与提示词
 
@@ -172,6 +198,8 @@ python calculate/eval.py \
 | Pascal Context val，59 类 | `calculate/configs/pcontext59.json` | `1 preprocess/pcontext59/val_index.json` |
 | COCO-Stuff val2017，171 类 | `calculate/configs/coco_stuff171.json` | `1 preprocess/COCO2017/coco_stuff171/val_index.json` |
 | COCO-Object val2017，81 类 | `calculate/configs/coco_object81.json` | `1 preprocess/COCO2017/coco_object81/val_index.json` |
+| ADE20K_nb，150 类 | `calculate/configs/ade20k_nb.json` | `1 preprocess/ADE20K_nb/val_index.json` |
+| Cityscapes19，19 类 | `calculate/configs/cityscapes19.json` | `1 preprocess/cityscapes19/val_index.json` |
 
 | `--metrics` | 输出指标 | 统计实现 |
 | --- | --- | --- |
@@ -299,7 +327,7 @@ MetricEvaluator 按开关组合：
 | `protocol.boundary_ratio` | 沿用当前协议填 `0.02` | 仅生成索引时可省略；建议现在填好，供完整评估使用 |
 | `protocol.bf_tolerances` | 沿用当前协议填 `[2, 5]`，单位为像素 | 仅生成索引时可省略；建议现在填好，供完整评估使用 |
 | `text_classes` | 可选的模型文本类别短语，顺序、数量与 `classes` 一致 | 可完全省略；一旦提供，每项必须是非空字符串 |
-| `label_vocabulary` | 词表来源说明，可参考 ScanNet 和 COCO2017 配置 | 通用评估入口可省略，COCO2017 的索引脚本使用其中的 `source` 和 `sha256` |
+| `label_vocabulary` | 词表来源说明，可参考 ScanNet、COCO2017 和 ADE20K_nb 配置 | 通用评估入口可省略，COCO2017 和 ADE20K_nb 的索引脚本使用其中的 `source` 和 `sha256` |
 
 表中的“可省略”是指暂不写这个键，不是填 `""`、`null` 或空列表；代码不会自动补全评估所需字段。三个 `protocol.*` 字段要放在同一个 `"protocol": {...}` 对象中。
 

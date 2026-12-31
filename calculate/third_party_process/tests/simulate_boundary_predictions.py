@@ -41,6 +41,8 @@ DATASET_CONFIGS = {
     "pcontext60": "calculate/configs/pcontext60.json",
     "coco_stuff171": "calculate/configs/coco_stuff171.json",
     "coco_object81": "calculate/configs/coco_object81.json",
+    "ade20k_nb": "calculate/configs/ade20k_nb.json",
+    "cityscapes19": "calculate/configs/cityscapes19.json",
 }
 
 

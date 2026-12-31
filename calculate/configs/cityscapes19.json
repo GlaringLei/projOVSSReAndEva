@@ -1,0 +1,40 @@
+{
+  "dataset": "cityscapes19",
+  "data_root": "0 datasets/Cityscapes/raw",
+  "index": "1 preprocess/cityscapes19/val_index.json",
+  "classes": [
+    "road",
+    "sidewalk",
+    "building",
+    "wall",
+    "fence",
+    "pole",
+    "traffic light",
+    "traffic sign",
+    "vegetation",
+    "terrain",
+    "sky",
+    "person",
+    "rider",
+    "car",
+    "truck",
+    "bus",
+    "train",
+    "motorcycle",
+    "bicycle"
+  ],
+  "source_label_ids": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18],
+  "allowed_source_ids": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 255],
+  "source_ignore_ids": [255],
+  "ignore_index": -1,
+  "protocol": {
+    "version": "ovss-semantic-v1",
+    "boundary_ratio": 0.02,
+    "bf_tolerances": [2, 5]
+  },
+  "label_vocabulary": {
+    "source": "https://github.com/mcordts/cityscapesScripts/blob/master/cityscapesscripts/helpers/labels.py",
+    "background_id": null,
+    "note": "Cityscapes trainId order for *_gtFine_labelTrainIds.png. ID 0 is road."
+  }
+}

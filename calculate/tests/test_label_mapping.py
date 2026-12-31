@@ -1,4 +1,5 @@
 """Data contract checks: source IDs, signed ignore and model channel order."""
+from collections import Counter
 import json
 from pathlib import Path
 import tempfile
@@ -26,6 +27,61 @@ class LabelMappingTests(unittest.TestCase):
         pc = load_config(PROJECT / "calculate/configs/pcontext59.json")
         self.assertEqual(pc["classes"][20], "bag")
         self.assertEqual(pc["classes"][55], "wall")
+
+    def test_ade20k_nb_labels_and_index(self):
+        config = load_config(PROJECT / "calculate/configs/ade20k_nb.json")
+        self.assertEqual(len(config["classes"]), 150)
+        self.assertNotIn("background", config["classes"])
+        self.assertEqual(config["classes"][0], "wall")
+        self.assertEqual(config["classes"][44], "chest of drawers")
+        self.assertEqual(config["classes"][149], "flag")
+        self.assertEqual(config["source_ignore_ids"], [0])
+        self.assertEqual(config["ignore_index"], -1)
+        raw = np.arange(151, dtype=np.uint8).reshape(1, -1)
+        mapped = map_gt_labels(config, raw)
+        self.assertEqual(mapped.dtype, np.int32)
+        np.testing.assert_array_equal(mapped, raw.astype(np.int32) - 1)
+        for invalid in (151, 255):
+            with self.assertRaisesRegex(ValueError, "unexpected source labels"):
+                map_gt_labels(config, np.array([[invalid]], dtype=np.uint8))
+
+        rows = load_index(config)
+        self.assertEqual(len(rows), 2000)
+        for i, row in enumerate(rows, 1):
+            sid = f"ADE_val_{i:08d}"
+            self.assertEqual(row["id"], sid)
+            self.assertEqual(row["image"], f"images/validation/{sid}.jpg")
+            self.assertEqual(row["gt"], f"annotations/validation/{sid}.png")
+            self.assertEqual(row["prediction"], f"{sid}.png")
+
+    def test_cityscapes19_train_ids_and_index(self):
+        config = load_config(PROJECT / "calculate/configs/cityscapes19.json")
+        self.assertEqual(config["classes"], [
+            "road", "sidewalk", "building", "wall", "fence", "pole", "traffic light",
+            "traffic sign", "vegetation", "terrain", "sky", "person", "rider", "car",
+            "truck", "bus", "train", "motorcycle", "bicycle",
+        ])
+        self.assertEqual(config["source_ignore_ids"], [255])
+        ids = list(range(19))
+        raw = np.array([ids + [255]], dtype=np.uint8)
+        mapped = map_gt_labels(config, raw)
+        self.assertEqual(mapped.dtype, np.int32)
+        np.testing.assert_array_equal(mapped, [ids + [-1]])
+        with self.assertRaisesRegex(ValueError, "unexpected source labels"):
+            map_gt_labels(config, np.array([[19]], dtype=np.uint8))
+
+        split = PROJECT / "1 preprocess/cityscapes19/val.txt"
+        samples = split.read_text(encoding="ascii").splitlines()
+        rows = load_index(config)
+        self.assertEqual([row["id"] for row in rows], samples)
+        self.assertEqual(samples, sorted(set(samples)))
+        self.assertEqual(Counter(sid.split("/")[0] for sid in samples),
+                         {"frankfurt": 267, "lindau": 59, "munster": 174})
+        for row in rows:
+            sid = row["id"]
+            self.assertEqual(row["image"], f"leftImg8bit/val/{sid}_leftImg8bit.png")
+            self.assertEqual(row["gt"], f"gtFine/val/{sid}_gtFine_labelTrainIds.png")
+            self.assertEqual(row["prediction"], f"{sid}.png")
 
     def test_coco_prepared_labels(self):
         stuff = load_config(PROJECT / "calculate/configs/coco_stuff171.json")

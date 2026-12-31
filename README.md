@@ -8,7 +8,7 @@
 
 [下载清单](#下载与备份清单) · [目录树](#数据目录与元文件) · [生成 GT](#从原包生成-gt) · [迁移自检](#基准配置与迁移自检) · [模型评估](#ovss指标统计框架使用说明)
 
-**7 个基准共用 4 套数据。** Git 忽略了 `0 datasets/`，迁移时请复制实际数据或在新机器上重建软链接，同时保留项目的 `calculate/configs/` 和 `1 preprocess/`。目录名区分大小写，图像 ID 和帧号保留前导零。
+**9 个基准共用 6 套数据。** Git 忽略了 `0 datasets/`，迁移时请复制实际数据或在新机器上重建软链接，同时保留项目的 `calculate/configs/` 和 `1 preprocess/`。目录名区分大小写，图像 ID 和帧号保留前导零。
 
 - **已有处理好的数据**可直接复用固定索引。离线算分需要配置、索引、GT 和预测，模型推理和重建索引还需要原图。
 - **从零恢复**时，先按下表备齐原包和配套文件，再按目录树解压或生成 GT。尤其注意项目自制的映射表和脚本，官方数据包不含这些文件。
@@ -21,6 +21,8 @@
 | Pascal Context | [VOC2010](https://www.robots.ox.ac.uk/~vgg/projects/pascal/VOC/voc2010/) 的 `VOCtrainval_03-May-2010.tar` 和 [Context](https://cs.stanford.edu/~roozbeh/pascal-context/) 的 `trainval.tar.gz` | 从项目网盘备份取回 `pc59_mapping.json`、`preprocess_pc59.py`、`README_PC59.md` |
 | ScanNet-25k | [按官方流程申请下载](https://github.com/ScanNet/ScanNet#scannet-data)后获取 `scannet_frames_25k.zip` 和 `scannetv2-labels.combined.tsv` | [官方场景划分](https://github.com/ScanNet/ScanNet/tree/master/Tasks/Benchmark)中的 `scannetv2_train.txt`、`scannetv2_val.txt`、`scannetv2_test.txt` |
 | COCO2017 | [COCO-Stuff 下载页](https://github.com/nightrome/cocostuff#downloads)的 `val2017.zip` 和 `stuffthingmaps_trainval2017.zip` | DINOde 版本 `0a2c518` 的 [Stuff 脚本](https://github.com/yoon307/DINOde/blob/0a2c5182c44107fdd8c786b2192fcc3c5e5bebd1/processing/coco_stuff/coco_stuff_processor.py)、[Object 脚本](https://github.com/yoon307/DINOde/blob/0a2c5182c44107fdd8c786b2192fcc3c5e5bebd1/processing/coco_object/coco_object_processor.py)和项目自存的两份映射表 |
+| ADE20K | [ADE20K 官网](https://ade20k.csail.mit.edu/)的 Scene Parsing Benchmark，下载 `ADEChallengeData2016.zip` | 包内自带 `objectInfo150.txt` 和 `sceneCategories.txt`，重建索引时保留两者 |
+| Cityscapes19 | [登录官网下载](https://www.cityscapes-dataset.com/downloads/) `leftImg8bit_trainvaltest.zip`、`gtFine_trainvaltest.zip` | 原包不含 `*_gtFine_labelTrainIds.png`，请单独备份或从多边形标注生成 |
 
 ### 数据目录与元文件
 
@@ -135,9 +137,46 @@
 
 框架按 `1 preprocess/COCO2017/val2017.txt` 重建两套索引，不依赖 `.npy` 内的绝对路径。两份 `DINOde_COCO_mapping` 文件仅供校验，转换脚本自带映射。详见 [COCO2017 使用说明](calculate/README.md#coco2017)。
 
+#### ADE20K_nb
+
+将 `ADEChallengeData2016.zip` 解压到 `raw/`。直接读取验证集原始 PNG，保留全部 150 个语义类别，无需生成 `ade20k_processed/`。样本 ID 形如 `ADE_val_00000001`。
+
+```text
+0 datasets/ADE20K/
+├── downloads/ADEChallengeData2016.zip     # 原包
+└── raw/ADEChallengeData2016/              # data_root
+    ├── objectInfo150.txt                  # Idx 与 Name 定义语义类别顺序
+    ├── sceneCategories.txt                # 选取首列以 ADE_val_ 开头的 2,000 个 ID
+    ├── images/
+    │   ├── training/                      # 训练集不参与评估
+    │   └── validation/<id>.jpg
+    └── annotations/
+        ├── training/
+        └── validation/<id>.png            # 0 忽略，1..150 为有效类别
+```
+
+#### Cityscapes19
+
+两个压缩包只需解压各自的 `val/` 部分，保留城市子目录。验证集包含 frankfurt、lindau、munster 共 500 帧。`<id>` 形如 `frankfurt_000000_000294`。
+
+```text
+0 datasets/Cityscapes/
+├── downloads/
+│   ├── leftImg8bit_trainvaltest.zip
+│   └── gtFine_trainvaltest.zip
+└── raw/                                    # data_root
+    ├── leftImg8bit/val/<city>/<id>_leftImg8bit.png
+    └── gtFine/val/<city>/
+        ├── <id>_gtFine_polygons.json      # 生成 trainId 标注所需
+        ├── <id>_gtFine_labelIds.png       # 原始 ID
+        ├── <id>_gtFine_color.png
+        ├── <id>_gtFine_instanceIds.png
+        └── <id>_gtFine_labelTrainIds.png  # 生成，评估读取此文件
+```
+
 ### 从原包生成 GT
 
-VOC2012 和 ScanNet-25k 解压后即可使用语义标签。Pascal Context 和 COCO2017 如已有上图的处理结果，可跳过转换。以下命令分别从项目根目录执行，仅用于在新目录中恢复数据。
+VOC2012、ScanNet-25k 和 ADE20K 解压后即可使用语义标签。Pascal Context、COCO2017 和 Cityscapes 如已有上图的处理结果，可跳过转换。以下命令分别从项目根目录执行，仅用于在新目录中恢复数据。
 
 <details>
 <summary>Pascal Context · 解压两份原包并运行转换脚本</summary>
@@ -181,6 +220,20 @@ PY
 
 </details>
 
+<details>
+<summary>Cityscapes19 · 从验证集多边形生成 trainId 标注</summary>
+
+仅在全新目录执行，[官方脚本](https://github.com/mcordts/cityscapesScripts/blob/master/cityscapesscripts/preparation/createTrainIdLabelImgs.py) 会覆盖已有的 `labelTrainIds`。本项目使用 `cityscapesScripts==2.3.0` 和 `Pillow==12.3.0` 验证了全部 500 张 PNG。直接对原包的 `labelIds` 换编号会产生像素差异。
+
+```bash
+cd "0 datasets/Cityscapes"
+unzip -n downloads/leftImg8bit_trainvaltest.zip 'leftImg8bit/val/*' -d raw
+unzip -n downloads/gtFine_trainvaltest.zip 'gtFine/val/*' -d raw
+CITYSCAPES_DATASET="$PWD/raw" python -m cityscapesscripts.preparation.createTrainIdLabelImgs
+```
+
+</details>
+
 ### 基准配置与迁移自检
 
 | 基准 | 验证样本 | 配置文件（`calculate/configs/` 下） | 索引目录（`1 preprocess/` 下，均含 `val_index.json`） |
@@ -192,6 +245,8 @@ PY
 | ScanNet NYU40 | 5,436 帧 | `scannet25k.json` | `Scannet-25k/` |
 | COCO-Stuff 171 | 5,000 | `coco_stuff171.json` | `COCO2017/coco_stuff171/` |
 | COCO-Object 81 | 5,000 | `coco_object81.json` | `COCO2017/coco_object81/` |
+| ADE20K_nb | 2,000 | `ade20k_nb.json` | `ADE20K_nb/` |
+| Cityscapes19 | 500 | `cityscapes19.json` | `cityscapes19/` |
 
 **迁移后直接复用固定索引。** 在项目根目录用 `datasetProcess` 环境自检首张 GT。将示例配置换成目标基准的配置，去掉 `--limit 1` 可检查全集。自检通过时 mIoU 为 1.0。
 
@@ -211,6 +266,8 @@ python calculate/eval.py --config calculate/configs/coco_stuff171.json \
 | PC-59 / PC-60 | `pcontext59/prepare.py` | `pcontext59/` 根目录的 `val.txt` |
 | ScanNet NYU40 | `Scannet-25k/prepare.py` | `metadata/official/scannetv2_val.txt` |
 | COCO-Stuff / Object | `COCO2017/prepare.py` | 脚本旁的 `val2017.txt` 和对应的 `*_class_names.json` |
+| ADE20K_nb | `ADE20K_nb/prepare.py` | `sceneCategories.txt` 和 `objectInfo150.txt` |
+| Cityscapes19 | `cityscapes19/prepare.py` | 脚本旁的 `val.txt`，按城市和帧名排序 |
 
 固定索引记录每张 GT 的 SHA-256。重新生成 PNG 后若校验值变化，请先核对样本、像素和类别顺序，再用 `--overwrite` 更新受影响的索引。
 
@@ -357,6 +414,8 @@ GT：原始 wall=1 ──data.py──→ 评价 wall=0
 | PC-60 PNG | `0..59 → 0..59`，0 为有效背景 | 无 |
 | COCO-Stuff 171 | `0..170 → 0..170`，0 为 person | `255 → -1` |
 | COCO-Object 81 | `0..80 → 0..80`，0 为有效背景 | 无 |
+| ADE20K_nb | `1..150 → 0..149`，0 为 wall，149 为 flag | `0 → -1` |
+| Cityscapes19 | `0..18` 保持不变，0 为 road，18 为 bicycle | `255 → -1` |
 
 “不变或减 1”只是当前配置的结果，不是写死的规则。例如新数据集 `source_label_ids=[7,23,300]`，仍会按顺序映射成评价 ID `[0,1,2]`。
 

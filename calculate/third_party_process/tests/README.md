@@ -5,7 +5,7 @@
 | 脚本 | 职责 |
 | --- | --- |
 | [debug_voc_boundary_masks.py](debug_voc_boundary_masks.py) | 复用 `data.py` 读取指定 VOC 样本，检查并显示 GT 类别区域、一像素轮廓和评价边界带；提供共用的样本读取函数，不计算预测指标。 |
-| [simulate_boundary_predictions.py](simulate_boundary_predictions.py) | 从 GT 生成模拟预测，支持 VOC21、VOC20、ScanNet、PC-59、PC-60、COCO-Stuff 171 和 COCO-Object 81，可按固定索引导出单帧、前 N 帧或全量。 |
+| [simulate_boundary_predictions.py](simulate_boundary_predictions.py) | 从 GT 生成模拟预测，支持下表列出的全部基准，可按固定索引导出单帧、前 N 帧或全量。 |
 | [debug_voc_boundary_iou.py](debug_voc_boundary_iou.py) | 串联读取和模拟预测，统一提取两侧边界；默认官方 RLE 统计，打印逐类分数，显示区域、边界和指标图；显式 compare 可核对历史 NumPy 实现。 |
 
 **三者关系：第一个负责读取和看清 GT，第二个负责构造预测，第三个把两者接起来完成评估与结果展示。** 默认交互示例在内存中调试；模拟器显式指定 `--output` 时才保存标签。
@@ -16,7 +16,7 @@
 
 | 参数 | 含义 |
 | --- | --- |
-| `--dataset` | `voc2012`、`voc2012voc20`（别名 `voc20`）、`scannet25k`、`pcontext59`、`pcontext60`、`coco_stuff171`、`coco_object81` |
+| `--dataset` | `voc2012`、`voc2012voc20`（别名 `voc20`）、`scannet25k`、`pcontext59`、`pcontext60`、`coco_stuff171`、`coco_object81`、`ade20k_nb`、`cityscapes19` |
 | `--index 1` | 单帧，固定名单序号从 0 开始 |
 | `--sample-id 2007_000042` | 按精确样本 ID 选单帧；ScanNet 如 `scene0568_00/000000` |
 | `--limit 3` | 小批量：固定名单前 3 帧 |
@@ -53,6 +53,8 @@
 | ScanNet-25k | wall | 0 |
 | COCO-Stuff 171 | person | 255 |
 | COCO-Object 81 | background | 无 |
+| ADE20K_nb | wall | 0 |
+| Cityscapes19 | road | 255 |
 
 以下命令可核对 VOC20 的参考预测及 5 张图的全部指标。⭐（2026/12/15）
 
